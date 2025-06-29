@@ -397,6 +397,9 @@ Enumeration object containing the integer value of common errors
   @item ENOENT
   @item EPERM
   @item EPIPE
+  @item EAGAIN
+  @item EWOULDBLOCK
+  @item EINPROGRESS
   @end table
 
 @item strerror(errno)
@@ -531,6 +534,7 @@ The @code{os} module provides Operating System specific functions:
 @item signals
 @item timers
 @item asynchronous I/O
+@item sockets
 @item workers (threads)
 @end itemize
 
@@ -556,7 +560,7 @@ POSIX open flags.
 (Windows specific). Open the file in text mode. The default is binary mode.
 
 @item close(fd)
-Close the file handle @code{fd}.
+Close the file handle or socket @code{fd}.
 
 @item seek(fd, offset, whence)
 Seek in the file. Use @code{std.SEEK_*} for
@@ -755,6 +759,140 @@ Cancel a timer.
 @item platform
 Return a string representing the platform: @code{"linux"}, @code{"darwin"},
 @code{"win32"} or @code{"js"}.
+
+@item socket(family, type, protocol = 0)
+Create a non-blocking socket which is not inherited by child
+processes. Return a socket handle or < 0 if error.
+Windows threads are limited to 60 sockets.
+
+@item AF_INET
+@item AF_INET6
+Address families.
+
+@item SOCK_STREAM
+@item SOCK_DGRAM
+@item SOCK_RAW
+Socket types.
+
+@item getsockopt(sockfd, name, buffer)
+@item setsockopt(sockfd, name, buffer)
+Get or set the @code{SOL_SOCKET} level option @code{name}. The option
+value is read from or written to the @code{ArrayBuffer} @code{buffer}.
+Return 0 if OK or < 0 if error. Example:
+@example
+os.setsockopt(sockfd, os.SO_REUSEADDR, new Uint32Array([1]).buffer);
+@end example
+
+@item SO_REUSEADDR
+@item SO_RCVBUF
+@item SO_ERROR
+Socket options.
+
+@item getaddrinfo(node[, hint])
+Resolve the host name @code{node}. Return an array of socket addresses
+with an additional @code{socktype} property, or a negative
+@code{getaddrinfo()} error code (not an errno value) if
+error. @code{hint} is an optional object containing the following
+optional properties:
+
+  @table @code
+  @item service
+  Service name or port number (e.g. @code{"http"} or @code{80}).
+  @item family
+  Restrict the results to an address family.
+  @item socktype
+  Restrict the results to a socket type.
+  @end table
+
+The function is synchronous (it blocks until the name is resolved).
+
+A socket address is an object with the following properties:
+
+  @table @code
+  @item addr
+  IP address as a string (e.g. @code{"127.0.0.1"} or @code{"::1"}).
+  @item port
+  Port number (0 to 65535).
+  @item family
+  Address family. When an address is given to a function, the default
+  is the family of the socket.
+  @end table
+
+The functions taking a socket address throw a @code{TypeError} if it is
+invalid and a @code{RangeError} if the port is out of range.
+
+@item bind(sockfd, addr)
+Bind the socket to the socket address @code{addr}. Return 0 if OK or <
+0 if error.
+
+@item listen(sockfd, backlog = SOMAXCONN)
+Mark the socket as accepting connections. Return 0 if OK or < 0 if error.
+
+@item getsockname(sockfd)
+Return the local socket address of the socket (e.g. the port chosen
+by @code{bind()} with port 0) or < 0 if error.
+
+@item accept(sockfd)
+Return a promise resolved with @code{[fd, addr]} when an incoming
+connection is accepted, where @code{fd} is the handle of the new
+non-blocking socket and @code{addr} is the address of the peer. The promise is
+rejected with @code{[err, addr]} where @code{err} < 0 if error.
+
+@item connect(sockfd, addr)
+Return a promise resolved with 0 when the socket is connected to the
+socket address @code{addr}. The promise is rejected with a negative
+error code if the connection fails. Throw a @code{TypeError} if the
+connection cannot be started.
+
+@item send(sockfd, buffer[, length])
+@item sendto(sockfd, addr, buffer[, length])
+Send @code{length} bytes (default: @code{buffer.byteLength}) of the
+@code{ArrayBuffer} @code{buffer}, to the socket address @code{addr}
+with @code{sendto()}. Return a promise resolved with the number of
+bytes sent, which may be less than @code{length}. The promise is
+rejected with a negative error code if error.
+
+@item recv(sockfd, buffer[, length])
+Receive up to @code{length} bytes (default: @code{buffer.byteLength})
+into the @code{ArrayBuffer} @code{buffer}. Return a promise resolved
+with the number of bytes received (0 at the end of the stream). The
+promise is rejected with a negative error code if error.
+
+@item recvfrom(sockfd, buffer[, length])
+Same as @code{recv()} but the promise is resolved with @code{[length,
+addr]} where @code{addr} is the address of the sender. The promise is
+rejected with @code{[err, addr]} if error.
+
+For all these functions, a @code{RangeError} is thrown if
+@code{length} is larger than @code{buffer.byteLength}. The promise is
+rejected if @code{buffer} is detached or resized below @code{length}
+before the operation is done. Several operations can be pending on the
+same socket. Closing the socket rejects its pending operations.
+
+@item shutdown(sockfd, how)
+Shut down the reception and/or the transmission of the socket. Return
+0 if OK or < 0 if error.
+
+@item SHUT_RD
+@item SHUT_WR
+@item SHUT_RDWR
+@code{shutdown()} modes.
+
+On Windows, the socket error codes are the negated @code{WSA*} codes.
+
+Example (see also @file{examples/http_server.js} and
+@file{examples/http_client.js}):
+@example
+const [addr] = os.getaddrinfo("localhost", @{ service: 8080 @});
+const fd = os.socket(addr.family, os.SOCK_STREAM);
+await os.connect(fd, addr);
+const req = Uint8Array.from("GET / HTTP/1.0\r\n\r\n", c => c.charCodeAt(0));
+await os.send(fd, req.buffer);
+const buf = new Uint8Array(4096);
+const len = await os.recv(fd, buf.buffer);
+console.log(String.fromCharCode(...buf.subarray(0, len)));
+os.close(fd);
+@end example
 
 @item Worker(module_filename)
 Constructor to create a new thread (worker) with an API close to the
