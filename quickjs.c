@@ -45703,7 +45703,7 @@ static JSValue js_array_iterator_next(JSContext *ctx, JSValueConst this_val,
 {
     JSArrayIteratorData *it;
     int64_t len, idx;
-    JSValue val, obj;
+    JSValue val, obj, arr;
     JSObject *p;
 
     it = JS_GetOpaque2(ctx, this_val, JS_CLASS_ARRAY_ITERATOR);
@@ -45711,23 +45711,24 @@ static JSValue js_array_iterator_next(JSContext *ctx, JSValueConst this_val,
         goto fail1;
     if (JS_IsUndefined(it->obj))
         goto done;
-    p = JS_VALUE_GET_OBJ(it->obj);
+    /* the index and the array are read before the length, which may
+       call next() again */
+    idx = it->idx;
+    arr = JS_DupValue(ctx, it->obj);
+    p = JS_VALUE_GET_OBJ(arr);
     if (p->class_id >= JS_CLASS_UINT8C_ARRAY &&
         p->class_id <= JS_CLASS_FLOAT64_ARRAY) {
         if (typed_array_is_oob(p)) {
             JS_ThrowTypeErrorArrayBufferOOB(ctx);
-            goto fail1;
+            goto fail;
         }
         len = p->u.array.count;
     } else {
-        if (js_get_length64(ctx, &len, it->obj)) {
-        fail1:
-            *pdone = FALSE;
-            return JS_EXCEPTION;
-        }
+        if (js_get_length64(ctx, &len, arr))
+            goto fail;
     }
-    idx = it->idx;
     if (idx >= len) {
+        JS_FreeValue(ctx, arr);
         JS_FreeValue(ctx, it->obj);
         it->obj = JS_UNDEFINED;
     done:
@@ -45737,9 +45738,11 @@ static JSValue js_array_iterator_next(JSContext *ctx, JSValueConst this_val,
     it->idx = idx + 1;
     *pdone = FALSE;
     if (it->kind == JS_ITERATOR_KIND_KEY) {
+        JS_FreeValue(ctx, arr);
         return JS_NewInt64(ctx, idx);
     } else {
-        val = JS_GetPropertyInt64(ctx, it->obj, idx);
+        val = JS_GetPropertyInt64(ctx, arr, idx);
+        JS_FreeValue(ctx, arr);
         if (JS_IsException(val))
             return JS_EXCEPTION;
         if (it->kind == JS_ITERATOR_KIND_VALUE) {
@@ -45756,6 +45759,11 @@ static JSValue js_array_iterator_next(JSContext *ctx, JSValueConst this_val,
             return obj;
         }
     }
+ fail:
+    JS_FreeValue(ctx, arr);
+ fail1:
+    *pdone = FALSE;
+    return JS_EXCEPTION;
 }
 
 /* Iterator Wrap */

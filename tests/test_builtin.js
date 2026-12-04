@@ -298,6 +298,26 @@ function test_array_iterator()
     n = 0;
     for (var k of Array.prototype.keys.call({ length: 2 ** 32 + 1 })) { if (++n > 5) break; }
     assert(n, 6);
+
+    /* next() reads the index and the array before the length */
+    var it, nested = false, inner;
+    var o = { get length() {
+        if (!nested) { nested = true; inner = it.next().value; }
+        return 2;
+    } };
+    it = Array.prototype.keys.call(o);
+    assert(it.next().value, 0);
+    assert(inner, 0);
+    assert(it.next().value, 1);
+
+    nested = false;
+    o = { 0: "a", get length() {
+        if (!nested) { nested = true; while (!it.next().done); }
+        return 1;
+    } };
+    it = Array.prototype.values.call(o);
+    assert(it.next().value, "a");
+    assert(it.next().done, true);
 }
 
 function test_string()
