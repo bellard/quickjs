@@ -35264,9 +35264,9 @@ typedef struct CodeContext {
     JSAtom atom;
 } CodeContext;
 
-#define M2(op1, op2)            ((op1) | ((op2) << 8))
-#define M3(op1, op2, op3)       ((op1) | ((op2) << 8) | ((op3) << 16))
-#define M4(op1, op2, op3, op4)  ((op1) | ((op2) << 8) | ((op3) << 16) | ((op4) << 24))
+#define M2(op1, op2)            ((int)((uint32_t)(op1) | ((uint32_t)(op2) << 8)))
+#define M3(op1, op2, op3)       ((int)((uint32_t)(op1) | ((uint32_t)(op2) << 8) | ((uint32_t)(op3) << 16)))
+#define M4(op1, op2, op3, op4)  ((int)((uint32_t)(op1) | ((uint32_t)(op2) << 8) | ((uint32_t)(op3) << 16) | ((uint32_t)(op4) << 24)))
 
 static BOOL code_match(CodeContext *s, int pos, ...)
 {
@@ -35302,12 +35302,13 @@ static BOOL code_match(CodeContext *s, int pos, ...)
             }
         }
         if (op != op1) {
-            if (op1 == (uint8_t)op1 || !op)
+            uint32_t ops = (uint32_t)op1;
+            if (ops == (uint8_t)ops || !op)
                 break;
-            if (op != (uint8_t)op1
-            &&  op != (uint8_t)(op1 >> 8)
-            &&  op != (uint8_t)(op1 >> 16)
-            &&  op != (uint8_t)(op1 >> 24)) {
+            if (op != (uint8_t)ops
+            &&  op != (uint8_t)(ops >> 8)
+            &&  op != (uint8_t)(ops >> 16)
+            &&  op != (uint8_t)(ops >> 24)) {
                 break;
             }
             s->op = op;
