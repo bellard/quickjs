@@ -1671,6 +1671,10 @@ static const TZTransition tz_trans_Antarctica_Casey[] = {
     { 1678291200LL, 28800 }, /* 2023-03-08T16:00:00Z */
 };
 
+static const TZTransition tz_trans_Asia_Kathmandu[] = {
+    { INT64_MIN, 20700 }, /* before first transition */
+};
+
 static const TZTransition tz_trans_Asia_Kolkata[] = {
     { INT64_MIN, 21208 }, /* before first transition */
     { -3645237208LL, 21200 }, /* 1854-06-27T18:06:32Z */
@@ -3135,6 +3139,7 @@ const TZAlias ti_tz_aliases[] = {
     { "America/Nipigon", 13 },
     { "Arctic/Longyearbyen", 47 },
     { "Asia/Calcutta", 16 },
+    { "Asia/Katmandu", 59 },
     { "Atlantic/Jan_Mayen", 47 },
     { "Australia/LHI", 20 },
     { "Brazil/DeNoronha", 9 },
@@ -3231,6 +3236,7 @@ const TZData ti_tz_zone_data[] = {
     { "Pacific/Apia", tz_trans_Pacific_Apia, 27 },
     { "Pacific/Niue", tz_trans_Pacific_Niue, 3 },
     { "UTC", tz_trans_UTC, 1 },
+    { "Asia/Kathmandu", tz_trans_Asia_Kathmandu, 1 },
 };
 
 const int ti_tz_zone_count = countof(ti_tz_zone_data);
