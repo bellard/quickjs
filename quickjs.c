@@ -31141,7 +31141,7 @@ static char *js_default_module_normalize_name(JSContext *ctx,
     memcpy(filename, base_name, len);
     filename[len] = '\0';
 
-    /* we only normalize the leading '..' or '.' */
+    /* we only normalize the leading '../' or './' */
     r = name;
     for(;;) {
         if (r[0] == '.' && r[1] == '/') {
