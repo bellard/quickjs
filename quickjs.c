@@ -31123,8 +31123,8 @@ static char *js_default_module_normalize_name(JSContext *ctx,
     int cap;
     int len;
 
-    if (name[0] != '.') {
-        /* if no initial dot, the module name is not modified */
+    if (strncmp(name, "./", 2) && strncmp(name, "../", 3)) {
+        /* if no initial "./" or "../", the module name is not modified */
         return js_strdup(ctx, name);
     }
 
