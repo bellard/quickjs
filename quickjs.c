@@ -59412,8 +59412,18 @@ static double set_date_fields(double fields[minimum_length(7)], int is_local) {
 
     /* adjust for local time and clip */
     if (is_local) {
-        int64_t ti = tv < INT64_MIN ? INT64_MIN : tv >= 0x1p63 ? INT64_MAX : (int64_t)tv;
-        tv += getTimezoneOffset(ti) * 60000;
+        /* 21.4.1.26 UTC(t): the offset must be the one in effect at
+           the resulting UTC time, so try the offsets one day before
+           and after. A repeated local time gets the earlier UTC time
+           and a skipped one the offset before the transition. */
+        int64_t ti = tv < -0x1p62 ? -0x1p62 : tv > 0x1p62 ? 0x1p62 : (int64_t)tv;
+        int off1 = getTimezoneOffset(ti - 86400000);
+        int off2 = getTimezoneOffset(ti + 86400000);
+        if (off1 != off2 &&
+            getTimezoneOffset(ti + off1 * 60000LL) != off1 &&
+            getTimezoneOffset(ti + off2 * 60000LL) == off2)
+            off1 = off2;
+        tv += off1 * 60000;
     }
     return time_clip(tv);
 }
