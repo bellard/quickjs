@@ -361,6 +361,8 @@ struct JSRuntime {
     /* true if inside an out of memory error, to avoid recursing */
     BOOL in_out_of_memory : 8;
 
+    JSValue continuation_data;
+
     struct JSStackFrame *current_stack_frame;
 
     JSInterruptHandler *interrupt_handler;
@@ -954,6 +956,7 @@ typedef struct JSJobEntry {
     struct list_head link;
     JSContext *realm;
     JSJobFunc *job_func;
+    JSValue continuation_data;
     int argc;
     JSValue argv[0];
 } JSJobEntry;
@@ -2230,6 +2233,7 @@ JSRuntime *JS_NewRuntime2(const JSMallocFunctions *mf, void *opaque)
     init_list_head(&rt->string_list);
 #endif
     init_list_head(&rt->job_list);
+    rt->continuation_data = JS_UNDEFINED;
 
     if (JS_InitAtoms(rt))
         goto fail;
@@ -2420,8 +2424,22 @@ int JS_GetStripInfo(JSRuntime *rt)
     return rt->strip_flags;
 }
 
-static int JS_EnqueueJob2(JSContext *ctx, JSJobFunc *job_func,
-                          int argc, JSValueConst *argv, BOOL no_exception)
+void JS_SetContinuationData(JSRuntime *rt, JSValueConst val)
+{
+    JSValue old = rt->continuation_data;
+    rt->continuation_data = JS_DupValueRT(rt, val);
+    JS_FreeValueRT(rt, old);
+}
+
+JSValue JS_GetContinuationData(JSRuntime *rt)
+{
+    return JS_DupValueRT(rt, rt->continuation_data);
+}
+
+static int JS_EnqueueJobWithData(JSContext *ctx, JSJobFunc *job_func,
+                                 int argc, JSValueConst *argv,
+                                 JSValueConst continuation_data,
+                                 BOOL no_exception)
 {
     JSRuntime *rt = ctx->rt;
     JSJobEntry *e;
@@ -2435,12 +2453,20 @@ static int JS_EnqueueJob2(JSContext *ctx, JSJobFunc *job_func,
         return -1;
     e->realm = JS_DupContext(ctx);
     e->job_func = job_func;
+    e->continuation_data = JS_DupValue(ctx, continuation_data);
     e->argc = argc;
     for(i = 0; i < argc; i++) {
         e->argv[i] = JS_DupValue(ctx, argv[i]);
     }
     list_add_tail(&e->link, &rt->job_list);
     return 0;
+}
+
+static int JS_EnqueueJob2(JSContext *ctx, JSJobFunc *job_func,
+                          int argc, JSValueConst *argv, BOOL no_exception)
+{
+    return JS_EnqueueJobWithData(ctx, job_func, argc, argv,
+                                 ctx->rt->continuation_data, no_exception);
 }
 
 /* return 0 if OK, < 0 if exception */
@@ -2464,7 +2490,7 @@ int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx)
 {
     JSContext *ctx;
     JSJobEntry *e;
-    JSValue res;
+    JSValue res, saved_data, data;
     int i, ret;
 
     if (list_empty(&rt->job_list)) {
@@ -2477,7 +2503,12 @@ int JS_ExecutePendingJob(JSRuntime *rt, JSContext **pctx)
     e = list_entry(rt->job_list.next, JSJobEntry, link);
     list_del(&e->link);
     ctx = e->realm;
+    saved_data = rt->continuation_data;
+    rt->continuation_data = e->continuation_data;
     res = e->job_func(ctx, e->argc, (JSValueConst *)e->argv);
+    data = rt->continuation_data;
+    rt->continuation_data = saved_data;
+    JS_FreeValue(ctx, data);
     for(i = 0; i < e->argc; i++)
         JS_FreeValue(ctx, e->argv[i]);
     if (JS_IsException(res))
@@ -2568,9 +2599,11 @@ void JS_FreeRuntime(JSRuntime *rt)
     int i;
 
     JS_FreeValueRT(rt, rt->current_exception);
+    JS_SetContinuationData(rt, JS_UNDEFINED);
 
     list_for_each_safe(el, el1, &rt->job_list) {
         JSJobEntry *e = list_entry(el, JSJobEntry, link);
+        JS_FreeValueRT(rt, e->continuation_data);
         for(i = 0; i < e->argc; i++)
             JS_FreeValueRT(rt, e->argv[i]);
         JS_FreeContext(e->realm);
@@ -57245,6 +57278,7 @@ typedef struct JSPromiseReactionData {
     struct list_head link; /* not used in promise_reaction_job */
     JSValue resolving_funcs[2];
     JSValue handler;
+    JSValue continuation_data;
 } JSPromiseReactionData;
 
 JSPromiseStateEnum JS_PromiseState(JSContext *ctx, JSValue promise)
@@ -57272,6 +57306,7 @@ static void promise_reaction_data_free(JSRuntime *rt,
     JS_FreeValueRT(rt, rd->resolving_funcs[0]);
     JS_FreeValueRT(rt, rd->resolving_funcs[1]);
     JS_FreeValueRT(rt, rd->handler);
+    JS_FreeValueRT(rt, rd->continuation_data);
     js_free_rt(rt, rd);
 }
 
@@ -57355,7 +57390,8 @@ static void fulfill_or_reject_promise(JSContext *ctx, JSValueConst promise,
         args[2] = rd->handler;
         args[3] = JS_NewBool(ctx, is_reject);
         args[4] = value;
-        JS_EnqueueJob(ctx, promise_reaction_job, 5, args);
+        JS_EnqueueJobWithData(ctx, promise_reaction_job, 5, args,
+                              rd->continuation_data, FALSE);
         list_del(&rd->link);
         promise_reaction_data_free(ctx->rt, rd);
     }
@@ -57556,6 +57592,7 @@ static void js_promise_mark(JSRuntime *rt, JSValueConst val,
             JS_MarkValue(rt, rd->resolving_funcs[0], mark_func);
             JS_MarkValue(rt, rd->resolving_funcs[1], mark_func);
             JS_MarkValue(rt, rd->handler, mark_func);
+            JS_MarkValue(rt, rd->continuation_data, mark_func);
         }
     }
     JS_MarkValue(rt, s->promise_result, mark_func);
@@ -58408,6 +58445,7 @@ static __exception int perform_promise_then(JSContext *ctx,
         if (!JS_IsFunction(ctx, handler))
             handler = JS_UNDEFINED;
         rd->handler = JS_DupValue(ctx, handler);
+        rd->continuation_data = JS_DupValue(ctx, ctx->rt->continuation_data);
         rd_array[i] = rd;
     }
 
@@ -58430,7 +58468,8 @@ static __exception int perform_promise_then(JSContext *ctx,
         args[2] = rd->handler;
         args[3] = JS_NewBool(ctx, i);
         args[4] = s->promise_result;
-        JS_EnqueueJob(ctx, promise_reaction_job, 5, args);
+        JS_EnqueueJobWithData(ctx, promise_reaction_job, 5, args,
+                              rd->continuation_data, FALSE);
         for(i = 0; i < 2; i++)
             promise_reaction_data_free(ctx->rt, rd_array[i]);
     }
@@ -66026,7 +66065,8 @@ static void finrec_delete_weakref(JSRuntime *rt, JSWeakRefHeader *wh)
             args[0] = frd->cb;
             args[1] = fre->held_val;
             /* no exception is raised to avoid recursing into the GC */
-            JS_EnqueueJob2(frd->realm, js_finrec_job, 2, args, TRUE);
+            JS_EnqueueJobWithData(frd->realm, js_finrec_job, 2, args,
+                                  JS_UNDEFINED, TRUE);
                 
             js_weakref_free(rt, fre->target);
             js_weakref_free(rt, fre->token);
