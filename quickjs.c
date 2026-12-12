@@ -46461,8 +46461,8 @@ static JSValue js_iterator_zip(JSContext *ctx, JSValueConst this_val,
     JSValue mode_val = JS_UNDEFINED, paddingOption = JS_UNDEFINED;
     JSValue inputIter = JS_UNDEFINED, inputNext = JS_UNDEFINED;
     JSValue paddingIter = JS_UNDEFINED, paddingNext = JS_UNDEFINED;
-    JSValue iter = JS_UNDEFINED, next = JS_UNDEFINED, item = JS_UNDEFINED;
-    JSValue value = JS_UNDEFINED, obj = JS_UNDEFINED;
+    JSValue iter = JS_UNDEFINED, next = JS_UNDEFINED;
+    JSValue obj = JS_UNDEFINED;
     JSValue *iters = NULL, *nexts = NULL, *padding = NULL;
     JSAtom *keys = NULL;
     JSPropertyEnum *ptab = NULL;
@@ -46531,7 +46531,7 @@ static JSValue js_iterator_zip(JSContext *ctx, JSValueConst this_val,
         }
         while (TRUE) {
             int done, newcap;
-            JSValue *tab;
+            JSValue *tab, item;
             uint8_t *st;
 
             item = JS_IteratorNext(ctx, inputIter, inputNext, &done);
@@ -46539,18 +46539,14 @@ static JSValue js_iterator_zip(JSContext *ctx, JSValueConst this_val,
                 goto fail_iters;
             if (done) {
                 JS_FreeValue(ctx, item);
-                item = JS_UNDEFINED;
                 break;
             }
             iter = js_get_iterator_flattenable(ctx, item, &next, FALSE);
+            JS_FreeValue(ctx, item);
             if (JS_IsException(iter)) {
-                JS_FreeValue(ctx, item);
-                item = JS_UNDEFINED;
                 close_input = 1;
                 goto fail_iters;
             }
-            JS_FreeValue(ctx, item);
-            item = JS_UNDEFINED;
             if (count == cap) {
                 newcap = cap ? cap + (cap / 2) : 4;
                 tab = js_realloc_array(ctx, iters, newcap, sizeof(*tab), NULL);
@@ -46582,7 +46578,7 @@ static JSValue js_iterator_zip(JSContext *ctx, JSValueConst this_val,
         for (i = 0; i < plen; i++) {
             JSAtom key = ptab[i].atom;
             int r, newcap;
-            JSValue *tab;
+            JSValue *tab, value;
             JSAtom *atab;
             uint8_t *st;
 
@@ -46602,17 +46598,13 @@ static JSValue js_iterator_zip(JSContext *ctx, JSValueConst this_val,
             if (JS_IsException(value))
                 goto fail_iters;
             if (JS_IsUndefined(value)) {
-                value = JS_UNDEFINED;
                 continue;
             }
             iter = js_get_iterator_flattenable(ctx, value, &next, FALSE);
+            JS_FreeValue(ctx, value);
             if (JS_IsException(iter)) {
-                JS_FreeValue(ctx, value);
-                value = JS_UNDEFINED;
                 goto fail_iters;
             }
-            JS_FreeValue(ctx, value);
-            value = JS_UNDEFINED;
             if (count == cap) {
                 newcap = cap ? cap * 2 : 4;
                 tab = js_realloc_array(ctx, iters, newcap, sizeof(*tab), NULL);
@@ -46662,6 +46654,7 @@ static JSValue js_iterator_zip(JSContext *ctx, JSValueConst this_val,
             using_iterator = TRUE;
             while (pad_count < count) {
                 int done;
+                JSValue item;
                 item = JS_IteratorNext(ctx, paddingIter, paddingNext, &done);
                 if (JS_IsException(item))
                     goto fail_iters;
@@ -46679,7 +46672,7 @@ static JSValue js_iterator_zip(JSContext *ctx, JSValueConst this_val,
             }
         } else {
             for (i = 0; i < count; i++) {
-                value = JS_GetProperty(ctx, paddingOption, keys[i]);
+                JSValue value = JS_GetProperty(ctx, paddingOption, keys[i]);
                 if (JS_IsException(value))
                     goto fail_iters;
                 padding[pad_count++] = value;
@@ -46728,8 +46721,6 @@ static JSValue js_iterator_zip(JSContext *ctx, JSValueConst this_val,
  fail_all:
     JS_FreeValue(ctx, iter);
     JS_FreeValue(ctx, next);
-    JS_FreeValue(ctx, value);
-    JS_FreeValue(ctx, item);
     for (i = 0; i < count; i++) {
         JS_FreeValue(ctx, iters[i]);
         JS_FreeValue(ctx, nexts[i]);
