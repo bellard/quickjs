@@ -477,6 +477,8 @@ test: qjs$(EXE)
 ifndef CONFIG_WIN32
 	$(WINE) ./qjs$(EXE) tests/test_std.js
 	$(WINE) ./qjs$(EXE) tests/test_rw_handler.js
+	TZ=EST5EDT,M3.2.0,M11.1.0 $(WINE) ./qjs$(EXE) tests/test_date_dst.js
+	TZ=CET-1CEST,M3.5.0,M10.5.0/3 $(WINE) ./qjs$(EXE) tests/test_date_dst.js
 endif
 ifdef CONFIG_SHARED_LIBS
 	$(WINE) ./qjs$(EXE) tests/test_bjson.js
