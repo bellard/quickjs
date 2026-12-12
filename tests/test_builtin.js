@@ -1002,6 +1002,36 @@ function test_weak_map()
     /* the WeakMap should be empty here */
 }
 
+function test_weak_map_primitive_keys()
+{
+    var map = new WeakMap(), set = new WeakSet();
+    var tab = [], i, key;
+
+    for(i = 0; i < 64; i++) {
+        key = (i & 1) ? Symbol("x" + i) : { id: i };
+        tab.push(key);
+        map.set(key, i);
+        set.add(key);
+    }
+    /* Probe every hash bucket, independently of the stored key addresses. */
+    for(i = 0; i < 1024; i++) {
+        assert(map.has(i), false);
+        assert(map.get(i), undefined);
+        assert(set.has(i), false);
+    }
+    for(key of [undefined, null, true, false, "", "key", 1.5, NaN,
+                Infinity, 0n, 1n << 100n, Symbol.for("key")]) {
+        assert(map.has(key), false);
+        assert(map.get(key), undefined);
+        assert(set.has(key), false);
+    }
+    for(i = 0; i < tab.length; i++) {
+        assert(map.has(tab[i]), true);
+        assert(map.get(tab[i]), i);
+        assert(set.has(tab[i]), true);
+    }
+}
+
 function test_weak_map_cycles()
 {
     const weak1 = new WeakMap();
@@ -1257,6 +1287,7 @@ test_regexp();
 test_symbol();
 test_map();
 test_weak_map();
+test_weak_map_primitive_keys();
 test_weak_map_cycles();
 test_weak_ref();
 test_finalization_registry();
