@@ -17575,7 +17575,7 @@ static __exception int js_append_enumerate(JSContext *ctx, JSValue *sp)
             BOOL done;
             value = JS_IteratorNext(ctx, enumobj, method, &done);
             if (JS_IsException(value))
-                goto exception;
+                goto exception_no_close;
             if (done) {
                 /* value is JS_UNDEFINED */
                 break;
@@ -17590,8 +17590,9 @@ static __exception int js_append_enumerate(JSContext *ctx, JSValue *sp)
     JS_FreeValue(ctx, method);
     return 0;
 
-exception:
+ exception:
     JS_IteratorClose(ctx, enumobj, TRUE);
+ exception_no_close:
     JS_FreeValue(ctx, enumobj);
     JS_FreeValue(ctx, method);
     return -1;
