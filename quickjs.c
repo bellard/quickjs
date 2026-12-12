@@ -786,8 +786,8 @@ typedef struct JSTypedArray {
     JSObject *buffer; /* based array buffer */
     uint32_t offset; /* byte offset in the array buffer */
     uint32_t length; /* byte length in the array buffer */
-    BOOL track_rab; /* auto-track length of backing array buffer */
-    uint32_t write_count; /* same as JSObject.u.array.count except for immutable arrays where it is 0 */
+    BOOL track_rab : 8; /* auto-track length of backing array buffer */
+    BOOL immutable : 8; /* true if the underlying array buffer is immutable */
 } JSTypedArray;
 
 typedef struct JSGlobalObject {
@@ -9136,8 +9136,15 @@ retry:
                 idx = __JS_AtomToUInt32(prop);
                 if (idx < p->u.array.count) {
                     if (desc) {
-                        desc->flags = JS_PROP_WRITABLE | JS_PROP_ENUMERABLE |
-                            JS_PROP_CONFIGURABLE;
+                        if ((p->class_id >= JS_CLASS_UINT8C_ARRAY &&
+                             p->class_id <= JS_CLASS_FLOAT64_ARRAY) &&
+                            p->u.typed_array->immutable) {
+                            /* immutable buffer */
+                            desc->flags = JS_PROP_ENUMERABLE;
+                        } else {
+                            desc->flags = JS_PROP_WRITABLE | JS_PROP_ENUMERABLE |
+                                JS_PROP_CONFIGURABLE;
+                        }
                         desc->getter = JS_UNDEFINED;
                         desc->setter = JS_UNDEFINED;
                         desc->value = JS_GetPropertyUint32(ctx, JS_MKPTR(JS_TAG_OBJECT, p), idx);
@@ -10094,10 +10101,17 @@ int JS_SetPropertyInternal(JSContext *ctx, JSValueConst obj,
                 if (__JS_AtomIsTaggedInt(prop)) {
                     uint32_t idx = __JS_AtomToUInt32(prop);
                     if (idx < p1->u.array.count) {
-                        if (unlikely(p == p1))
+                        if (unlikely(p == p1)) {
                             return JS_SetPropertyValue(ctx, this_obj, JS_NewInt32(ctx, idx), val, flags);
-                        else
+                        } else {
+                            if ((p1->class_id >= JS_CLASS_UINT8C_ARRAY &&
+                                 p1->class_id <= JS_CLASS_FLOAT64_ARRAY) &&
+                                p1->u.typed_array->buffer->u.array_buffer->immutable) {
+                                JS_FreeValue(ctx, val);
+                                return JS_ThrowTypeErrorOrFalse(ctx, flags, "ArrayBuffer is immutable");
+                            }
                             break;
+                        }
                     } else if (p1->class_id >= JS_CLASS_UINT8C_ARRAY &&
                                p1->class_id <= JS_CLASS_FLOAT64_ARRAY) {
                         goto typed_array_oob;
@@ -10111,6 +10125,10 @@ int JS_SetPropertyInternal(JSContext *ctx, JSValueConst obj,
                             return -1;
                         }
                     typed_array_oob:
+                        if (p1->u.typed_array->buffer->u.array_buffer->immutable) {
+                            JS_FreeValue(ctx, val);
+                            return JS_ThrowTypeErrorOrFalse(ctx, flags, "ArrayBuffer is immutable");
+                        }
                         if (p == p1) {
                             /* must convert the argument even if out of bound access */
                             if (p1->class_id == JS_CLASS_BIG_INT64_ARRAY ||
@@ -10343,35 +10361,43 @@ static int JS_SetPropertyValue(JSContext *ctx, JSValueConst this_obj,
             set_value(ctx, p->u.array.u.var_refs[idx]->pvalue, val);
             break;
         case JS_CLASS_UINT8C_ARRAY:
+            if (unlikely(p->u.typed_array->immutable))
+                goto ta_immutable;
             if (JS_ToUint8ClampFree(ctx, &v, val))
                 return -1;
             /* Note: the conversion can detach the typed array, so the
                array bound check must be done after */
-            if (unlikely(idx >= (uint32_t)p->u.typed_array->write_count))
+            if (unlikely(idx >= (uint32_t)p->u.array.count))
                 goto ta_out_of_bound;
             p->u.array.u.uint8_ptr[idx] = v;
             break;
         case JS_CLASS_INT8_ARRAY:
         case JS_CLASS_UINT8_ARRAY:
+            if (unlikely(p->u.typed_array->immutable))
+                goto ta_immutable;
             if (JS_ToInt32Free(ctx, &v, val))
                 return -1;
-            if (unlikely(idx >= (uint32_t)p->u.typed_array->write_count))
+            if (unlikely(idx >= (uint32_t)p->u.array.count))
                 goto ta_out_of_bound;
             p->u.array.u.uint8_ptr[idx] = v;
             break;
         case JS_CLASS_INT16_ARRAY:
         case JS_CLASS_UINT16_ARRAY:
+            if (unlikely(p->u.typed_array->immutable))
+                goto ta_immutable;
             if (JS_ToInt32Free(ctx, &v, val))
                 return -1;
-            if (unlikely(idx >= (uint32_t)p->u.typed_array->write_count))
+            if (unlikely(idx >= (uint32_t)p->u.array.count))
                 goto ta_out_of_bound;
             p->u.array.u.uint16_ptr[idx] = v;
             break;
         case JS_CLASS_INT32_ARRAY:
         case JS_CLASS_UINT32_ARRAY:
+            if (unlikely(p->u.typed_array->immutable))
+                goto ta_immutable;
             if (JS_ToInt32Free(ctx, &v, val))
                 return -1;
-            if (unlikely(idx >= (uint32_t)p->u.typed_array->write_count))
+            if (unlikely(idx >= (uint32_t)p->u.array.count))
                 goto ta_out_of_bound;
             p->u.array.u.uint32_ptr[idx] = v;
             break;
@@ -10380,36 +10406,44 @@ static int JS_SetPropertyValue(JSContext *ctx, JSValueConst this_obj,
             /* XXX: need specific conversion function */
             {
                 int64_t v;
+                if (unlikely(p->u.typed_array->immutable))
+                    goto ta_immutable;
                 if (JS_ToBigInt64Free(ctx, &v, val))
                     return -1;
-                if (unlikely(idx >= (uint32_t)p->u.typed_array->write_count))
+                if (unlikely(idx >= (uint32_t)p->u.array.count))
                     goto ta_out_of_bound;
                 p->u.array.u.uint64_ptr[idx] = v;
             }
             break;
         case JS_CLASS_FLOAT16_ARRAY:
+            if (unlikely(p->u.typed_array->immutable))
+                goto ta_immutable;
             if (JS_ToFloat64Free(ctx, &d, val))
                 return -1;
-            if (unlikely(idx >= (uint32_t)p->u.typed_array->write_count))
+            if (unlikely(idx >= (uint32_t)p->u.array.count))
                 goto ta_out_of_bound;
             p->u.array.u.fp16_ptr[idx] = tofp16(d);
             break;
         case JS_CLASS_FLOAT32_ARRAY:
+            if (unlikely(p->u.typed_array->immutable))
+                goto ta_immutable;
             if (JS_ToFloat64Free(ctx, &d, val))
                 return -1;
-            if (unlikely(idx >= (uint32_t)p->u.typed_array->write_count))
+            if (unlikely(idx >= (uint32_t)p->u.array.count))
                 goto ta_out_of_bound;
             p->u.array.u.float_ptr[idx] = d;
             break;
         case JS_CLASS_FLOAT64_ARRAY:
+            if (unlikely(p->u.typed_array->immutable)) {
+            ta_immutable:
+                JS_FreeValue(ctx, val);
+                return JS_ThrowTypeErrorOrFalse(ctx, flags, "ArrayBuffer is immutable");
+            }
             if (JS_ToFloat64Free(ctx, &d, val))
                 return -1;
-            if (unlikely(idx >= (uint32_t)p->u.typed_array->write_count)) {
+            if (unlikely(idx >= (uint32_t)p->u.array.count)) {
             ta_out_of_bound:
-                if (p->u.typed_array->buffer->u.array_buffer->immutable)
-                    return FALSE;
-                else
-                    return TRUE;
+                return TRUE;
             }
             p->u.array.u.double_ptr[idx] = d;
             break;
@@ -10986,7 +11020,7 @@ int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,
         } else if (p->class_id >= JS_CLASS_UINT8C_ARRAY &&
                    p->class_id <= JS_CLASS_FLOAT64_ARRAY) {
             JSValue num;
-            int ret;
+            int ret, expected_prop_flags;
 
             if (!__JS_AtomIsTaggedInt(prop)) {
                 /* slow path with to handle all numeric indexes */
@@ -11018,13 +11052,28 @@ int JS_DefineProperty(JSContext *ctx, JSValueConst this_obj,
             typed_array_oob:
                 return JS_ThrowTypeErrorOrFalse(ctx, flags, "out-of-bound index in typed array");
             }
-            prop_flags = get_prop_flags(flags, JS_PROP_ENUMERABLE | JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+            expected_prop_flags = JS_PROP_ENUMERABLE;
+            if (!p->u.typed_array->immutable)
+                expected_prop_flags |= JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE;
+            prop_flags = get_prop_flags(flags, expected_prop_flags);
             if (flags & (JS_PROP_HAS_GET | JS_PROP_HAS_SET) ||
-                prop_flags != (JS_PROP_ENUMERABLE | JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE)) {
+                prop_flags != expected_prop_flags) {
                 return JS_ThrowTypeErrorOrFalse(ctx, flags, "invalid descriptor flags");
             }
             if (flags & JS_PROP_HAS_VALUE) {
-                return JS_SetPropertyValue(ctx, this_obj, JS_NewInt32(ctx, idx), JS_DupValue(ctx, val), flags);
+                if (p->u.typed_array->immutable) {
+                    JSValue current_val;
+                    int res;
+                    current_val = JS_GetPropertyValue(ctx, this_obj, JS_NewInt32(ctx, idx));
+                    if (JS_IsException(current_val))
+                        return -1;
+                    res = js_same_value(ctx, val, current_val);
+                    JS_FreeValue(ctx, current_val);
+                    if (!res)
+                        goto not_configurable;
+                } else {
+                    return JS_SetPropertyValue(ctx, this_obj, JS_NewInt32(ctx, idx), JS_DupValue(ctx, val), flags);
+                }
             }
             return TRUE;
         typed_array_done: ;
@@ -61216,7 +61265,6 @@ static void js_array_buffer_finalizer(JSRuntime *rt, JSValue val)
             p1 = ta->obj;
             /* Note: the typed array length and offset fields are not modified */
             if (p1->class_id != JS_CLASS_DATAVIEW) {
-                ta->write_count = 0;
                 p1->u.array.count = 0;
                 p1->u.array.u.ptr = NULL;
             }
@@ -61360,10 +61408,7 @@ static void js_array_buffer_update_typed_arrays(JSArrayBuffer *abuf)
                     p->u.array.u.ptr = &data[ta->offset];
                 }
             }
-            if (abuf->immutable)
-                ta->write_count = 0;
-            else
-                ta->write_count = p->u.array.count;
+            ta->immutable = abuf->immutable;
         }
     }
     
@@ -64309,10 +64354,7 @@ static int typed_array_init(JSContext *ctx, JSValueConst obj,
     p->u.typed_array = ta;
     p->u.array.count = len;
     p->u.array.u.ptr = abuf->data + offset;
-    if (abuf->immutable)
-        ta->write_count = 0;
-    else
-        ta->write_count = p->u.array.count;
+    ta->immutable = abuf->immutable;
     return 0;
 }
 
