@@ -55294,6 +55294,10 @@ static void map_compact(JSContext *ctx, JSMapState *s)
         mr1->hash_next = s->hash_table[h];
         s->hash_table[h] = j; /* index + 1 */
     }
+    /* if there are iterators left, they are not closed, hence they
+       did not reach the end of the Map/Set */
+    for(; idx < iterator_count; idx++)
+        iterators[idx]->idx = j - 1;
     
     js_free(ctx, iterators);
     

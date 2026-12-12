@@ -968,6 +968,17 @@ function test_map1(key_type, n)
     });
 
     assert(a.size, 0);
+
+    a = new Set([0]);
+    var n = 0;
+    for (var x of a) {
+        a.delete(x);
+        n++;
+        if (x < 99) {
+            a.add(x + 1)
+        }
+    }
+    assert(n, 100);
 }
 
 function test_map()
