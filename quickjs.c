@@ -10073,6 +10073,10 @@ int JS_SetPropertyInternal(JSContext *ctx, JSValueConst obj,
         } else if (prs->flags & JS_PROP_LENGTH) {
             assert(p->class_id == JS_CLASS_ARRAY);
             assert(prop == JS_ATOM_length);
+            /* must be tested before JS_ToArrayLengthFree() in
+               OrdinarySetWithOwnDescriptor() */
+            if (!(prs->flags & JS_PROP_WRITABLE))
+                goto read_only_prop;
             return set_array_length(ctx, p, val, flags);
         } else if ((prs->flags & JS_PROP_TMASK) == JS_PROP_GETSET) {
             return call_setter(ctx, pr->u.getset->setter, this_obj, val, flags);

@@ -264,6 +264,12 @@ function test_array()
     assert(a.indexOf(1.25, { valueOf() { a.push(1.25); return 0; } }), -1);
     a = [4, 2, null];
     assert(a.includes(1.25, { valueOf() { a.push(1.25); return 0; } }), false);
+
+    /* length assignment on a frozen array in non-strict mode does not
+       throw */
+    a = [1, 2, 3];
+    Object.freeze(a);
+    (new Function("a", 'a.length = "s"'))(a);
 }
 
 function test_array_extension()
