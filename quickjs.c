@@ -55185,7 +55185,7 @@ static JSMapRecord *map_find_record(JSContext *ctx, JSMapState *s,
     h = map_hash_key(key, s->hash_bits);
     for(h = s->hash_table[h]; h != 0; h = mr->hash_next) {
         mr = &s->records[h - 1];
-        if (s->is_weak && !js_weakref_is_live(key)) {
+        if (s->is_weak && !js_weakref_is_live(mr->key)) {
             /* cannot match */
         } else {
             if (js_same_value_zero(ctx, mr->key, key))
