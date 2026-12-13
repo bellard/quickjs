@@ -613,6 +613,36 @@ function test_typed_array()
     assert(a[0], 42);
     buffer.transfer();
     assert(a[0], undefined);
+
+    buffer = new SharedArrayBuffer(16, { maxByteLength: 1024 });
+    assert(buffer.byteLength, 16);
+    assert(buffer.maxByteLength, 1024);
+    assert(buffer.growable, true);
+    a = new Uint8Array(buffer);
+    assert(a.length, 16);
+    buffer.grow(1024);
+    assert(buffer.byteLength, 1024);
+    assert(a.length, 1024);
+    assert(a[1000], 0);
+    Atomics.store(a, 1000, 0x41);
+    assert(Atomics.load(a, 1000), 0x41);
+    assert(a[1000], 0x41);
+    a[1023] = 0x5a;
+    assert(a[1023], 0x5a);
+
+    buffer = new SharedArrayBuffer(0, { maxByteLength: 64 });
+    assert(buffer.byteLength, 0);
+    assert(buffer.maxByteLength, 64);
+    a = new Uint8Array(buffer);
+    buffer.grow(64);
+    assert(a.length, 64);
+    assert(a[63], 0);
+    a[63] = 0x7f;
+    assert(a[63], 0x7f);
+
+    buffer = new SharedArrayBuffer(0, { maxByteLength: 0 });
+    buffer.grow(0);
+    assert(buffer.byteLength, 0);
 }
 
 /* return [s, line_num, col_num] where line_num and col_num are the
