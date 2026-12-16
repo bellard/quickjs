@@ -57819,18 +57819,16 @@ static __exception int remainingElementsCount_add(JSContext *ctx,
                                                   JSValueConst resolve_element_env,
                                                   int addend)
 {
-    JSValue val;
+    JSObject *p;
     int remainingElementsCount;
 
-    val = JS_GetPropertyUint32(ctx, resolve_element_env, 0);
-    if (JS_IsException(val))
-        return -1;
-    if (JS_ToInt32Free(ctx, &remainingElementsCount, val))
+    assert(JS_IsObject(resolve_element_env));
+    p = JS_VALUE_GET_OBJ(resolve_element_env);
+    assert(p->class_id == JS_CLASS_NUMBER);
+    if (JS_ToInt32(ctx, &remainingElementsCount, p->u.object_data))
         return -1;
     remainingElementsCount += addend;
-    if (JS_SetPropertyUint32(ctx, resolve_element_env, 0,
-                             JS_NewInt32(ctx, remainingElementsCount)) < 0)
-        return -1;
+    p->u.object_data = JS_NewInt32(ctx, remainingElementsCount);
     return (remainingElementsCount == 0);
 }
 
@@ -57941,14 +57939,10 @@ static JSValue js_promise_all(JSContext *ctx, JSValueConst this_val,
     values = JS_NewArray(ctx);
     if (JS_IsException(values))
         goto fail_reject;
-    resolve_element_env = JS_NewArray(ctx);
+    resolve_element_env = JS_NewObjectProtoClass(ctx, JS_NULL, JS_CLASS_NUMBER);
     if (JS_IsException(resolve_element_env))
         goto fail_reject;
-    /* remainingElementsCount field */
-    if (JS_DefinePropertyValueUint32(ctx, resolve_element_env, 0,
-                                     JS_NewInt32(ctx, 1),
-                                     JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE | JS_PROP_WRITABLE) < 0)
-        goto fail_reject;
+    JS_SetObjectData(ctx, resolve_element_env, JS_NewInt32(ctx, 1));
 
     index = 0;
     for(;;) {
@@ -58229,13 +58223,11 @@ static JSValue js_promise_allKeyed(JSContext *ctx, JSValueConst this_val,
     values = JS_NewArray(ctx);
     if (JS_IsException(values))
         goto fail_reject;
-    env = JS_NewArray(ctx);
+    env = JS_NewObjectProtoClass(ctx, JS_NULL, JS_CLASS_NUMBER);
     if (JS_IsException(env))
         goto fail_reject;
     /* remainingElementsCount field */
-    if (JS_DefinePropertyValueUint32(ctx, env, 0, JS_NewInt32(ctx, 1),
-                                     JS_PROP_C_W_E) < 0)
-        goto fail_reject;
+    JS_SetObjectData(ctx, env, JS_NewInt32(ctx, 1));
 
     if (JS_GetOwnPropertyNames(ctx, &ptab, &plen, promises,
                                JS_GPN_STRING_MASK | JS_GPN_SYMBOL_MASK) < 0)
