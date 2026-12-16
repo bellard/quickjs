@@ -217,6 +217,16 @@ function test_dateTimeFormat() {
            "dezembro 12, 2017", "pt-BR dateTimeFormat");
 }
 
+var dUtc = new Date(Date.UTC(2017, 11, 12, 6, 0, 0, 0)); /* Tuesday, Dec 12, 2017 06:00 AM (UTC) */
+
+function test_dateTimeFormatWithTimezone() {
+    // en, TZ: Kathmandu (+05:45)
+    assert(new Intl.DateTimeFormat('en', { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kathmandu' }).format(dUtc),
+           "Dec 12, 2017, 11:45 AM", "en dateTimeFormat time");
+    assert(new Intl.DateTimeFormat('en', { year: 'numeric', month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Katmandu' }).format(dUtc),
+           "Dec 12, 2017, 11:45 AM", "en dateTimeFormat time");
+}
+
 function test_numberFormat() {
     // en
     assert(new Intl.NumberFormat('en').format(1234567.89), "1,234,567.89", "en number");
@@ -472,6 +482,7 @@ function test_durationFormat() {
 
 /* Run all tests */
 test_dateTimeFormat();
+test_dateTimeFormatWithTimezone();
 test_numberFormat();
 test_collator();
 test_listFormat();
