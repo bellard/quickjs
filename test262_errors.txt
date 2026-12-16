@@ -1,5 +1,30 @@
+test262/test/annexB/language/function-code/block-decl-func-skip-arguments.js:56: Test262Error: Expected SameValue(«"object"», «"function"») to be true
+test262/test/built-ins/Array/prototype/sort/precise-length-1-no-access.js:15: Test262Error: index 0 must not be read or written Expected SameValue(«2», «0») to be true
+test262/test/built-ins/Temporal/Duration/from/argument-string-invalid.js:56: Test262Error: Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/built-ins/Temporal/Instant/from/argument-string-invalid.js:40: Test262Error: "2025-01-01T00:00:00Z[?]" should not be a valid ISO string for an Instant Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/built-ins/Temporal/PlainDate/from/argument-string-invalid.js:37: Test262Error: "2025-01-01[?]" should not be a valid ISO string for a PlainDate Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/built-ins/Temporal/PlainDateTime/from/argument-string-invalid.js:35: Test262Error: invalid date-time string (2025-01-01[?]) Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/built-ins/Temporal/PlainMonthDay/from/fields-string.js:11: Test262Error: "11-18[?]" not a valid PlainMonthDay string Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/built-ins/Temporal/PlainMonthDay/prototype/equals/argument-string-invalid.js:11: Test262Error: "11-18[?]" is not a valid PlainMonthDay string Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/built-ins/Temporal/PlainTime/from/argument-string-invalid.js:46: Test262Error: "2025-01-01T00:00:00[?]" should not be a valid ISO string for a PlainTime Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/built-ins/Temporal/PlainYearMonth/compare/argument-string-invalid.js:11: Test262Error: "1976-11[?]" is invalid (first argument) Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/built-ins/Temporal/PlainYearMonth/from/argument-string-invalid.js:11: Test262Error: Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/built-ins/Temporal/PlainYearMonth/prototype/equals/argument-string-invalid.js:11: Test262Error: "1976-11[?]" is not a valid PlainYearMonth string Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/built-ins/Temporal/PlainYearMonth/prototype/since/argument-string-invalid.js:11: Test262Error: "1976-11[?]" is not a valid PlainYearMonth string Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/built-ins/Temporal/PlainYearMonth/prototype/until/argument-string-invalid.js:11: Test262Error: "1976-11[?]" is not a valid PlainYearMonth string Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/built-ins/Temporal/ZonedDateTime/prototype/since/rounding-at-limits.js:20: Test262Error: rounding up to the maximum requires a following day outside the epoch nanoseconds range Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/built-ins/Temporal/ZonedDateTime/prototype/until/rounding-at-limits.js:20: Test262Error: rounding up to the maximum requires a following day outside the epoch nanoseconds range Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/intl402/Locale/prototype/getNumberingSystems/selected-outputs.js:13: Test262Error: 'ar' has numbering system 'arab'
+test262/test/intl402/Temporal/PlainDate/from/calendar-invalid-era-empty-string.js:38: TypeError: era and eraYear must both be present
+test262/test/intl402/Temporal/PlainDateTime/from/calendar-invalid-era-empty-string.js:38: TypeError: era and eraYear must both be present
+test262/test/intl402/Temporal/PlainYearMonth/from/calendar-invalid-era-empty-string.js:38: TypeError: era and eraYear must both be present
+test262/test/language/expressions/arrow-function/dflt-params-template-literal-division.js:23: SyntaxError: expecting ';'
 test262/test/language/statements/await-using/initializer-Symbol.asyncDispose-disposed-at-end-of-imported-module.js:11: SyntaxError: exported variable 'resource' does not exist
 test262/test/language/statements/await-using/initializer-Symbol.dispose-disposed-at-end-of-imported-module.js:11: SyntaxError: exported variable 'resource' does not exist
+test262/test/language/statements/continue/labeled-continue-label-set-nested.js:23: SyntaxError: break/continue label not found
+test262/test/language/statements/continue/labeled-continue-label-set.js:30: SyntaxError: break/continue label not found
+test262/test/language/statements/for/scope-body-lex-boundary-continue-outer.js:24: Test262Error: Actual [2:0, 2:0, 2:1, 2:0, 2:1, 2:2] and expected [0:0, 1:0, 1:1, 2:0, 2:1, 2:2] should have the same contents. 
+test262/test/language/statements/for/scope-body-lex-boundary-continue.js:25: Test262Error: Actual [3, 3, 3] and expected [0, 1, 2] should have the same contents. unlabelled continue
 test262/test/language/statements/using/initializer-disposed-at-end-of-imported-module.js:11: SyntaxError: exported variable 'resource' does not exist
 test262/test/staging/sm/Function/arguments-parameter-shadowing.js:14: Test262Error: Expected SameValue(«true», «false») to be true
 test262/test/staging/sm/Function/constructor-binding.js:11: Test262Error: Expected SameValue(«"function"», «"undefined"») to be true
