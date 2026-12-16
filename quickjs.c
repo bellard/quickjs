@@ -42295,16 +42295,16 @@ static JSValue js_object_fromEntries(JSContext *ctx, JSValueConst this_val,
 
     iter = JS_GetIterator(ctx, iterable, FALSE);
     if (JS_IsException(iter))
-        goto fail;
+        goto fail_no_close;
     next_method = JS_GetProperty(ctx, iter, JS_ATOM_next);
     if (JS_IsException(next_method))
-        goto fail;
+        goto fail_no_close;
 
     for(;;) {
         JSValue key, value, item;
         item = JS_IteratorNext(ctx, iter, next_method, &done);
         if (JS_IsException(item))
-            goto fail;
+            goto fail_no_close;
         if (done)
             break;
 
@@ -42334,10 +42334,9 @@ static JSValue js_object_fromEntries(JSContext *ctx, JSValueConst this_val,
     JS_FreeValue(ctx, iter);
     return obj;
  fail:
-    if (JS_IsObject(iter)) {
-        /* close the iterator object, preserving pending exception */
-        JS_IteratorClose(ctx, iter, TRUE);
-    }
+    /* close the iterator object, preserving pending exception */
+    JS_IteratorClose(ctx, iter, TRUE);
+ fail_no_close:
     JS_FreeValue(ctx, next_method);
     JS_FreeValue(ctx, iter);
     JS_FreeValue(ctx, obj);
@@ -42947,7 +42946,7 @@ static JSValue iterator_to_array(JSContext *ctx, JSValueConst items)
     for (k = 0;; k++) {
         v = JS_IteratorNext(ctx, iter, next_method, &done);
         if (JS_IsException(v))
-            goto exception_close;
+            goto exception;
         if (done)
             break;
         if (JS_DefinePropertyValueInt64(ctx, r, k, v,
