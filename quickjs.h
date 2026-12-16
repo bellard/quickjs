@@ -412,6 +412,7 @@ enum {
     JS_INTL_CTOR_LOCALE,
     JS_INTL_CTOR_DURATIONFORMAT,
     JS_INTL_FALLBACK_SYMBOL,
+    JS_ITERATOR_CTOR,
     JS_CONTEXT_VALUE_COUNT,
 };
 
@@ -1198,7 +1199,7 @@ int JS_SetPropertyFunctionList(JSContext *ctx, JSValueConst obj,
 #define JS_NEW_CTOR_PROTO_CLASS (1 << 1) /* the prototype class is 'class_id' instead of JS_CLASS_OBJECT */
 #define JS_NEW_CTOR_PROTO_EXIST (1 << 2) /* the prototype is already defined */
 #define JS_NEW_CTOR_READONLY    (1 << 3) /* read-only constructor field */
-
+#define JS_NEW_CTOR_CUSTOM_PROTO_CTOR   (1 << 4) /* the prototype.constructor field is defined in proto_fields */
 JSValue JS_NewCConstructor(JSContext *ctx, int class_id, const char *name,
                            JSCFunction *func, int length, JSCFunctionEnum cproto, int magic,
                            JSValueConst parent_ctor,

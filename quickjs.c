@@ -538,7 +538,6 @@ struct JSContext {
     JSValue regexp_ctor;
     JSValue promise_ctor;
     JSValue native_error_proto[JS_NATIVE_ERROR_COUNT];
-    JSValue iterator_ctor;
     JSValue async_iterator_proto;
     JSValue array_proto_values;
     JSValue throw_type_error;
@@ -2773,7 +2772,6 @@ JSContext *JS_NewContextRaw(JSRuntime *rt)
     for(i = 0; i < rt->class_count; i++)
         ctx->class_proto[i] = JS_NULL;
     ctx->array_ctor = JS_NULL;
-    ctx->iterator_ctor = JS_NULL;
     ctx->regexp_ctor = JS_NULL;
     ctx->promise_ctor = JS_NULL;
     for(i = 0; i < JS_CONTEXT_VALUE_COUNT; i++)
@@ -2904,7 +2902,6 @@ static void JS_MarkContext(JSRuntime *rt, JSContext *ctx,
     for(i = 0; i < rt->class_count; i++) {
         JS_MarkValue(rt, ctx->class_proto[i], mark_func);
     }
-    JS_MarkValue(rt, ctx->iterator_ctor, mark_func);
     JS_MarkValue(rt, ctx->async_iterator_proto, mark_func);
     JS_MarkValue(rt, ctx->promise_ctor, mark_func);
     JS_MarkValue(rt, ctx->array_ctor, mark_func);
@@ -2983,7 +2980,6 @@ void JS_FreeContext(JSContext *ctx)
         JS_FreeValue(ctx, ctx->class_proto[i]);
     }
     js_free_rt(rt, ctx->class_proto);
-    JS_FreeValue(ctx, ctx->iterator_ctor);
     JS_FreeValue(ctx, ctx->async_iterator_proto);
     JS_FreeValue(ctx, ctx->promise_ctor);
     JS_FreeValue(ctx, ctx->array_ctor);
@@ -41357,7 +41353,15 @@ JSValue JS_NewCConstructor(JSContext *ctx, int class_id, const char *name,
                                       JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE) < 0)
             goto fail;
     }
-    JS_SetConstructor2(ctx, ctor, proto, proto_flags, ctor_flags);
+    if (flags & JS_NEW_CTOR_CUSTOM_PROTO_CTOR) {
+        /* proto.constructor is user defined */
+        if (JS_DefinePropertyValueC(ctx, ctor, JS_ATOM_prototype,
+                                    proto, proto_flags) < 0)
+            goto fail;
+    } else {
+        if (JS_SetConstructor2(ctx, ctor, proto, proto_flags, ctor_flags))
+            goto fail;
+    }
 
     JS_FreeValue(ctx, proto);
     JS_FreeValue(ctx, parent_proto);
@@ -45881,26 +45885,35 @@ static const JSCFunctionListEntry js_iterator_wrap_proto_funcs[] = {
 
 /* Iterator */
 
-static JSValue js_iterator_constructor_getset(JSContext *ctx,
-                                              JSValueConst this_val,
-                                              int argc, JSValueConst *argv,
-                                              int magic,
-                                              JSValue *func_data)
+static JSValue js_iterator_proto_get_constructor(JSContext *ctx, JSValueConst this_val)
 {
-    int ret;
+    return JS_DupValue(ctx, ctx->user_values[JS_ITERATOR_CTOR]);
+}
 
-    if (argc > 0) { // if setter
-        if (!JS_IsObject(argv[0]))
-            return JS_ThrowTypeErrorNotAnObject(ctx);
-        ret = JS_DefinePropertyValueC(ctx, this_val, JS_ATOM_constructor,
-                                      argv[0],
-                                      JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
-        if (ret < 0)
+static JSValue js_iterator_proto_set_ignore_proto_props(JSContext *ctx, JSValueConst this_val, JSValueConst val, JSAtom prop)
+{
+    int res;
+
+    if (!JS_IsObject(this_val))
+        return JS_ThrowTypeErrorNotAnObject(ctx);
+    if (js_same_value(ctx, this_val, ctx->class_proto[JS_CLASS_ITERATOR]))
+        return JS_ThrowTypeError(ctx, "Cannot assign to read only property");
+    res = JS_GetOwnProperty(ctx, NULL, this_val, prop);
+    if (res < 0)
+        return JS_EXCEPTION;
+    if (res) {
+        if (JS_SetProperty(ctx, this_val, prop, JS_DupValue(ctx, val)) < 0)
             return JS_EXCEPTION;
-        return JS_UNDEFINED;
     } else {
-        return JS_DupValue(ctx, func_data[0]);
+        if (JS_DefinePropertyValueC(ctx, this_val, prop, val, JS_PROP_C_W_E | JS_PROP_THROW) < 0)
+            return JS_EXCEPTION;
     }
+    return JS_UNDEFINED;
+}
+
+static JSValue js_iterator_proto_set_constructor(JSContext *ctx, JSValueConst this_val, JSValueConst val)
+{
+    return js_iterator_proto_set_ignore_proto_props(ctx, this_val, val, JS_ATOM_constructor);
 }
 
 static JSValue js_iterator_constructor(JSContext *ctx, JSValueConst new_target,
@@ -46141,7 +46154,7 @@ static JSValue js_iterator_from(JSContext *ctx, JSValueConst this_val,
 
     wrapper = JS_UNDEFINED;
 
-    ret = JS_OrdinaryIsInstanceOf(ctx, iter, ctx->iterator_ctor);
+    ret = JS_OrdinaryIsInstanceOf(ctx, iter, ctx->user_values[JS_ITERATOR_CTOR]);
     if (ret < 0)
         goto fail;
     if (ret) {
@@ -47360,23 +47373,7 @@ static JSValue js_iterator_proto_get_toStringTag(JSContext *ctx, JSValueConst th
 
 static JSValue js_iterator_proto_set_toStringTag(JSContext *ctx, JSValueConst this_val, JSValueConst val)
 {
-    int res;
-
-    if (!JS_IsObject(this_val))
-        return JS_ThrowTypeErrorNotAnObject(ctx);
-    if (js_same_value(ctx, this_val, ctx->class_proto[JS_CLASS_ITERATOR]))
-        return JS_ThrowTypeError(ctx, "Cannot assign to read only property");
-    res = JS_GetOwnProperty(ctx, NULL, this_val, JS_ATOM_Symbol_toStringTag);
-    if (res < 0)
-        return JS_EXCEPTION;
-    if (res) {
-        if (JS_SetProperty(ctx, this_val, JS_ATOM_Symbol_toStringTag, JS_DupValue(ctx, val)) < 0)
-            return JS_EXCEPTION;
-    } else {
-        if (JS_DefinePropertyValueC(ctx, this_val, JS_ATOM_Symbol_toStringTag, val, JS_PROP_C_W_E | JS_PROP_THROW) < 0)
-            return JS_EXCEPTION;
-    }
-    return JS_UNDEFINED;
+    return js_iterator_proto_set_ignore_proto_props(ctx, this_val, val, JS_ATOM_Symbol_toStringTag);
 }
 
 /* Iterator Helper */
@@ -47705,6 +47702,7 @@ static const JSCFunctionListEntry js_iterator_funcs[] = {
 
 static const JSCFunctionListEntry js_iterator_proto_funcs[] = {
     JS_CFUNC_MAGIC_DEF("chunks", 1, js_create_iterator_helper, JS_ITERATOR_HELPER_KIND_CHUNKS ),
+    JS_CGETSET_DEF("constructor", js_iterator_proto_get_constructor, js_iterator_proto_set_constructor),
     JS_CFUNC_MAGIC_DEF("drop", 1, js_create_iterator_helper, JS_ITERATOR_HELPER_KIND_DROP ),
     JS_CFUNC_MAGIC_DEF("filter", 1, js_create_iterator_helper, JS_ITERATOR_HELPER_KIND_FILTER ),
     JS_CFUNC_MAGIC_DEF("flatMap", 1, js_create_iterator_helper, JS_ITERATOR_HELPER_KIND_FLAT_MAP ),
@@ -60887,29 +60885,10 @@ int JS_AddIntrinsicBaseObjects(JSContext *ctx)
                                      JS_UNDEFINED,
                                      js_iterator_funcs, countof(js_iterator_funcs),
                                      js_iterator_proto_funcs, countof(js_iterator_proto_funcs),
-                                     0);
+                                     JS_NEW_CTOR_CUSTOM_PROTO_CTOR);
     if (JS_IsException(obj2))
         return -1;
-    // quirk: Iterator.prototype.constructor is an accessor property
-    // TODO(bnoordhuis) mildly inefficient because JS_NewGlobalCConstructor
-    // first creates a .constructor value property that we then replace with
-    // an accessor
-    obj1 = JS_NewCFunctionData(ctx, js_iterator_constructor_getset,
-                               0, 0, 1, (JSValueConst *)&obj2);
-    if (JS_IsException(obj1)) {
-        JS_FreeValue(ctx, obj2);
-        return -1;
-    }
-    if (JS_DefineProperty(ctx, ctx->class_proto[JS_CLASS_ITERATOR],
-                          JS_ATOM_constructor, JS_UNDEFINED,
-                          obj1, obj1,
-                          JS_PROP_HAS_GET | JS_PROP_HAS_SET | JS_PROP_CONFIGURABLE) < 0) {
-        JS_FreeValue(ctx, obj2);
-        JS_FreeValue(ctx, obj1);
-        return -1;
-    }
-    JS_FreeValue(ctx, obj1);
-    ctx->iterator_ctor = obj2;
+    JS_SetContextValue(ctx, JS_ITERATOR_CTOR, obj2);
     
     ctx->class_proto[JS_CLASS_ITERATOR_HELPER] =
         JS_NewObjectProtoList(ctx, ctx->class_proto[JS_CLASS_ITERATOR], 
