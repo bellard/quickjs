@@ -46788,8 +46788,7 @@ typedef struct JSIteratorHelperData {
     int buf_count; // number of values in |buf|
     int buf_size; // allocated size of |buf|
     JSIteratorHelperKindEnum kind : 8;
-    uint8_t executing : 1;
-    uint8_t done : 1;
+    JSGeneratorStateEnum state : 8;
     uint8_t allow_partial : 1; // yield a partial final window (windows)
 } JSIteratorHelperData;
 
@@ -46905,8 +46904,7 @@ static JSValue js_create_iterator_helper(JSContext *ctx, JSValueConst this_val,
     it->count = count;
     it->buf_count = 0;
     it->buf_size = 0;
-    it->executing = 0;
-    it->done = 0;
+    it->state = JS_GENERATOR_STATE_SUSPENDED_START;
     it->allow_partial = allow_partial;
     JS_SetOpaque(obj, it);
     return obj;
@@ -47430,19 +47428,21 @@ static JSValue js_iterator_helper_next(JSContext *ctx, JSValueConst this_val,
     it = JS_GetOpaque2(ctx, this_val, JS_CLASS_ITERATOR_HELPER);
     if (!it)
         return JS_EXCEPTION;
-    if (it->executing)
+    if (it->state == JS_GENERATOR_STATE_EXECUTING)
         return JS_ThrowTypeError(ctx, "cannot invoke a running iterator");
-    if (it->done) {
+    if (it->state == JS_GENERATOR_STATE_COMPLETED) {
         *pdone = TRUE;
         return JS_UNDEFINED;
     }
 
-    it->executing = 1;
-
     if (magic == GEN_MAGIC_RETURN) {
         *pdone = TRUE;
         ret = JS_UNDEFINED;
-        
+        if (it->state == JS_GENERATOR_STATE_SUSPENDED_START)
+            it->state = JS_GENERATOR_STATE_COMPLETED;
+        else
+            it->state = JS_GENERATOR_STATE_EXECUTING;
+            
         if (!JS_IsUndefined(it->inner)) {
             if (JS_IteratorClose(ctx, it->inner, FALSE))
                 ret = JS_EXCEPTION;
@@ -47453,9 +47453,11 @@ static JSValue js_iterator_helper_next(JSContext *ctx, JSValueConst this_val,
         }
         if (JS_IteratorClose(ctx, it->obj, JS_IsException(ret)))
             ret = JS_EXCEPTION;
-        it->done = TRUE;
+        it->state = JS_GENERATOR_STATE_COMPLETED;
         goto done;
     }
+
+    it->state = JS_GENERATOR_STATE_EXECUTING;
 
     switch (it->kind) {
     case JS_ITERATOR_HELPER_KIND_CHUNKS:
@@ -47472,7 +47474,7 @@ static JSValue js_iterator_helper_next(JSContext *ctx, JSValueConst this_val,
                     JS_FreeValue(ctx, item);
                     /* the underlying iterator is done: yield what's left in
                        the buffer, if anything, then stop */
-                    it->done = TRUE;
+                    it->state = JS_GENERATOR_STATE_COMPLETED;
                     ret = JS_UNDEFINED;
                     if (it->buf_count < 1)
                         break;
@@ -47622,7 +47624,6 @@ static JSValue js_iterator_helper_next(JSContext *ctx, JSValueConst this_val,
                     break;
                 }
                 *pdone = FALSE; // The outer iterator must continue.
-                JS_IteratorClose(ctx, it->inner, FALSE);
                 JS_FreeValue(ctx, it->inner);
                 JS_FreeValue(ctx, it->inner_next);
                 it->inner = JS_UNDEFINED;
@@ -47673,10 +47674,12 @@ static JSValue js_iterator_helper_next(JSContext *ctx, JSValueConst this_val,
         abort();
     }
 
-    it->done = *pdone;
+    if (*pdone)
+        it->state = JS_GENERATOR_STATE_COMPLETED;
+    else
+        it->state = JS_GENERATOR_STATE_SUSPENDED_YIELD;
  done:
-    it->executing = 0;
-    if (it->done && it->buf) {
+    if (it->state == JS_GENERATOR_STATE_COMPLETED && it->buf) {
         while (it->buf_count > 0)
             JS_FreeValue(ctx, it->buf[--it->buf_count]);
         js_free(ctx, it->buf);
@@ -47689,7 +47692,7 @@ static JSValue js_iterator_helper_next(JSContext *ctx, JSValueConst this_val,
     JS_IteratorClose(ctx, it->obj, TRUE);
  fail_no_close:
     ret = JS_EXCEPTION;
-    it->done = TRUE;
+    it->state = JS_GENERATOR_STATE_COMPLETED;
     goto done;
 }
 
