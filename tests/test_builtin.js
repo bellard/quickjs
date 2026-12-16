@@ -270,6 +270,10 @@ function test_array()
     a = [1, 2, 3];
     Object.freeze(a);
     (new Function("a", 'a.length = "s"'))(a);
+
+    /* DefineProperty inside Set */
+    a = new Proxy([""], { defineProperty() { return false; } });
+    assert_throws(TypeError, () => a.copyWithin(0, 0));
 }
 
 function test_array_extension()

@@ -10189,7 +10189,7 @@ int JS_SetPropertyInternal(JSContext *ctx, JSValueConst obj,
                                 if (likely(p == p1)) {
                                     ret = JS_DefineProperty(ctx, this_obj, prop, val,
                                                             JS_UNDEFINED, JS_UNDEFINED,
-                                                            JS_PROP_HAS_VALUE);
+                                                            JS_PROP_HAS_VALUE | flags);
                                     JS_FreeValue(ctx, val);
                                     return ret;
                                 } else {
@@ -10290,7 +10290,7 @@ int JS_SetPropertyInternal(JSContext *ctx, JSValueConst obj,
             }
             ret = JS_DefineProperty(ctx, this_obj, prop, val,
                                     JS_UNDEFINED, JS_UNDEFINED,
-                                    JS_PROP_HAS_VALUE);
+                                    JS_PROP_HAS_VALUE | flags);
             JS_FreeValue(ctx, val);
             return ret;
         } else {
@@ -10754,7 +10754,7 @@ static int js_update_property_flags(JSContext *ctx, JSObject *p,
    JS_PROP_CONFIGURABLE, JS_PROP_WRITABLE, JS_PROP_ENUMERABLE
    JS_PROP_HAS_GET, JS_PROP_HAS_SET, JS_PROP_HAS_VALUE,
    JS_PROP_HAS_CONFIGURABLE, JS_PROP_HAS_WRITABLE, JS_PROP_HAS_ENUMERABLE,
-   JS_PROP_THROW, JS_PROP_NO_EXOTIC.
+   JS_PROP_THROW, JS_PROP_THROW_STRICT, JS_PROP_NO_EXOTIC.
    If JS_PROP_THROW is set, return an exception instead of FALSE.
    if JS_PROP_NO_EXOTIC is set, do not call the exotic
    define_own_property callback.
