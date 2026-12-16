@@ -64485,6 +64485,14 @@ static JSValue js_typed_array_constructor_ta(JSContext *ctx,
         /* same type and no overflow: copy the content */
         memcpy(abuf->data, src_abuf->data + ta->offset, abuf->byte_length);
     } else {
+        /* [[ContentType] must be identical */
+        if ((p->class_id == JS_CLASS_BIG_INT64_ARRAY ||
+             p->class_id == JS_CLASS_BIG_UINT64_ARRAY) !=
+            (classid == JS_CLASS_BIG_INT64_ARRAY ||
+             classid == JS_CLASS_BIG_UINT64_ARRAY)) {
+            JS_ThrowTypeError(ctx, "Cannot mix BigInt and other types, use explicit conversions");
+            goto fail;
+        }
         for(i = 0; i < len; i++) {
             JSValue val;
             val = JS_GetPropertyUint32(ctx, src_obj, i);
