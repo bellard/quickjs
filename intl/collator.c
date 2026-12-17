@@ -464,6 +464,11 @@ static int compare_case_order(uint32_t c1, uint32_t c2, int caseFirst)
     return 0;
 }
 
+static void *js_collator_realloc_rt(void *opaque, void *ptr, size_t size)
+{
+    return js_realloc_rt(opaque, ptr, size);
+}
+
 /* Transform a string for collation comparison.
    level: 0=base, 1=accent/secondary, 2=case, 3=tertiary */
 static uint32_t *transform_string(JSContext *ctx, JSCollatorData *s,
@@ -494,7 +499,7 @@ static uint32_t *transform_string(JSContext *ctx, JSCollatorData *s,
         turkish = 1;
 
     nfd_len = unicode_normalize(&nfd, src, src_len, UNICODE_NFD,
-                                JS_GetRuntime(ctx), (DynBufReallocFunc *)js_realloc_rt);
+                                JS_GetRuntime(ctx), js_collator_realloc_rt);
     if (nfd_len < 0) return NULL;
 
     result_cap = nfd_len * 4 + 4;
@@ -647,7 +652,7 @@ static int js_string_normalize1(JSContext *ctx, uint32_t **pout_buf,
     if (buf_len < 0)
         return -1;
     out_len = unicode_normalize(&out_buf, buf, buf_len, n_type,
-                                JS_GetRuntime(ctx), (DynBufReallocFunc *)js_realloc_rt);
+                                JS_GetRuntime(ctx), js_collator_realloc_rt);
     js_free(ctx, buf);
     if (out_len < 0)
         return -1;

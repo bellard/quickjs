@@ -2205,6 +2205,11 @@ static js_int128_t round_int128_to_increment(js_int128_t x, js_int128_t incremen
     return result;
 }
 
+static void *js_duration_dbuf_realloc(void *opaque, void *ptr, size_t size)
+{
+    return js_realloc(opaque, ptr, size);
+}
+
 static JSValue js_duration_toString(JSContext *ctx, JSValueConst this_val,
                                      int argc, JSValueConst *argv)
 {
@@ -2363,7 +2368,7 @@ static JSValue js_duration_toString(JSContext *ctx, JSValueConst this_val,
     }
 
     /* Format using TemporalDurationToString */
-    dbuf_init2(&dbuf, ctx, (DynBufReallocFunc *)js_realloc);
+    dbuf_init2(&dbuf, ctx, js_duration_dbuf_realloc);
     if (dbuf_error(&dbuf))
         return JS_EXCEPTION;
 

@@ -167,9 +167,14 @@ typedef struct JSThreadState {
 static uint64_t os_pending_signals;
 static int (*os_poll_func)(JSContext *ctx);
 
+static void *js_std_dbuf_realloc(void *opaque, void *ptr, size_t size)
+{
+    return js_realloc_rt(opaque, ptr, size);
+}
+
 static void js_std_dbuf_init(JSContext *ctx, DynBuf *s)
 {
-    dbuf_init2(s, JS_GetRuntime(ctx), (DynBufReallocFunc *)js_realloc_rt);
+    dbuf_init2(s, JS_GetRuntime(ctx), js_std_dbuf_realloc);
 }
 
 static BOOL my_isdigit(int c)
@@ -1261,7 +1266,7 @@ static JSValue js_std_file_sprintObject(JSContext *ctx, JSValueConst this_val,
     DynBuf dbuf;
     JSValue res;
 
-    dbuf_init2(&dbuf, JS_GetRuntime(ctx), (DynBufReallocFunc *)js_realloc_rt);
+    js_std_dbuf_init(ctx, &dbuf);
     JS_PrintValue(ctx, js_sprint_value_write, &dbuf, argv[0], NULL);
     if (dbuf_error(&dbuf)) {
         res = JS_ThrowOutOfMemory(ctx);
