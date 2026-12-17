@@ -31173,8 +31173,8 @@ static char *js_default_module_normalize_name(JSContext *ctx,
     int cap;
     int len;
 
-    if (name[0] != '.') {
-        /* if no initial dot, the module name is not modified */
+    if (strncmp(name, "./", 2) && strncmp(name, "../", 3)) {
+        /* if no initial "./" or "../", the module name is not modified */
         return js_strdup(ctx, name);
     }
 
@@ -31191,7 +31191,7 @@ static char *js_default_module_normalize_name(JSContext *ctx,
     memcpy(filename, base_name, len);
     filename[len] = '\0';
 
-    /* we only normalize the leading '..' or '.' */
+    /* we only normalize the leading '../' or './' */
     r = name;
     for(;;) {
         if (r[0] == '.' && r[1] == '/') {
