@@ -61064,7 +61064,7 @@ static JSValue js_array_buffer_constructor3(JSContext *ctx,
     JSRuntime *rt = ctx->rt;
     JSValue obj;
     JSArrayBuffer *abuf = NULL;
-    uint64_t sab_alloc_len;
+    uint64_t alloc_len;
 
     if (!alloc_flag && buf && max_len && free_func != js_array_buffer_free) {
         // not observable from JS land, only through C API misuse;
@@ -61091,19 +61091,23 @@ static JSValue js_array_buffer_constructor3(JSContext *ctx,
     abuf->byte_length = len;
     abuf->max_byte_length = max_len ? *max_len : -1;
     if (alloc_flag) {
+        if (class_id == JS_CLASS_SHARED_ARRAY_BUFFER && max_len) {
+            // TODO(bnoordhuis) resizing backing memory for SABs atomically
+            // is hard so we cheat and allocate |maxByteLength| bytes upfront
+            alloc_len = *max_len;
+        } else {
+            alloc_len = len;
+        }
         if (class_id == JS_CLASS_SHARED_ARRAY_BUFFER &&
             rt->sab_funcs.sab_alloc) {
-            // TOOD(bnoordhuis) resizing backing memory for SABs atomically
-            // is hard so we cheat and allocate |maxByteLength| bytes upfront
-            sab_alloc_len = max_len ? *max_len : len;
             abuf->data = rt->sab_funcs.sab_alloc(rt->sab_funcs.sab_opaque,
-                                                 max_int(sab_alloc_len, 1));
+                                                 max_int(alloc_len, 1));
             if (!abuf->data)
                 goto fail;
-            memset(abuf->data, 0, sab_alloc_len);
+            memset(abuf->data, 0, alloc_len);
         } else {
             /* the allocation must be done after the object creation */
-            abuf->data = js_mallocz(ctx, max_int(len, 1));
+            abuf->data = js_mallocz(ctx, max_int(alloc_len, 1));
             if (!abuf->data)
                 goto fail;
         }
