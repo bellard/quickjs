@@ -59511,14 +59511,15 @@ static JSValue set_date_field(JSContext *ctx, JSValueConst this_val,
 {
     // _field(obj, first_field, end_field, args, is_local)
     double fields[9];
-    int res, first_field, end_field, is_local, i, n, res1;
+    int res, first_field, end_field, is_local, i, n, res1, is_setYear;
     double d, a;
 
     d = NAN;
     first_field = (magic >> 8) & 0x0F;
     end_field = (magic >> 4) & 0x0F;
     is_local = magic & 0x0F;
-
+    is_setYear = magic & 0x1000;
+    
     res = get_date_fields(ctx, this_val, fields, is_local, first_field == 0);
     if (res < 0)
         return JS_EXCEPTION;
@@ -59531,7 +59532,10 @@ static JSValue set_date_field(JSContext *ctx, JSValueConst this_val,
             return JS_EXCEPTION;
         if (!isfinite(a))
             res = FALSE;
-        fields[first_field + i] = trunc(a);
+        a = trunc(a);
+        if (is_setYear && a >= 0 && a < 100)
+            a += 1900;
+        fields[first_field + i] = a;
     }
 
     if (!res1)
@@ -60300,25 +60304,6 @@ static JSValue js_date_setTime(JSContext *ctx, JSValueConst this_val,
     return JS_SetThisDateValue(ctx, this_val, time_clip(v));
 }
 
-static JSValue js_date_setYear(JSContext *ctx, JSValueConst this_val,
-                               int argc, JSValueConst *argv)
-{
-    // setYear(y)
-    double y;
-    JSValueConst args[1];
-
-    if (JS_ThisDateValue(ctx, &y, this_val) || JS_ToFloat64(ctx, &y, argv[0]))
-        return JS_EXCEPTION;
-    y = +y;
-    if (isfinite(y)) {
-        y = trunc(y);
-        if (y >= 0 && y < 100)
-            y += 1900;
-    }
-    args[0] = JS_NewFloat64(ctx, y);
-    return set_date_field(ctx, this_val, 1, args, 0x011);
-}
-
 static JSValue js_date_toJSON(JSContext *ctx, JSValueConst this_val,
                               int argc, JSValueConst *argv)
 {
@@ -60407,7 +60392,7 @@ static const JSCFunctionListEntry js_date_proto_funcs[] = {
     JS_CFUNC_MAGIC_DEF("setUTCDate", 1, set_date_field, 0x230 ),
     JS_CFUNC_MAGIC_DEF("setMonth", 2, set_date_field, 0x131 ),
     JS_CFUNC_MAGIC_DEF("setUTCMonth", 2, set_date_field, 0x130 ),
-    JS_CFUNC_DEF("setYear", 1, js_date_setYear ),
+    JS_CFUNC_MAGIC_DEF("setYear", 1, set_date_field, 0x1011 ),
     JS_CFUNC_MAGIC_DEF("setFullYear", 3, set_date_field, 0x031 ),
     JS_CFUNC_MAGIC_DEF("setUTCFullYear", 3, set_date_field, 0x030 ),
     JS_CFUNC_DEF("toJSON", 1, js_date_toJSON ),
