@@ -212,6 +212,53 @@ function test_eval_const()
     assert(success);
 }
 
+function test_block_function()
+{
+    function select(n) {
+        switch (n) {
+        case 1:
+            function f() { return 1; }
+            break;
+        case 2:
+            function f() { return 2; }
+            break;
+        }
+        return f;
+    }
+    assert(select(1)(), 2);
+    assert(select(2)(), 2);
+    assert(select(0), undefined);
+
+    function choose(cond) {
+        if (cond)
+            function f() { return 1; }
+        else
+            function f() { return 2; }
+        return f();
+    }
+    assert(choose(true), 1);
+    assert(choose(false), 2);
+
+    var before;
+    {
+        before = g;
+        function g() {}
+    }
+    assert(g === before);
+    {
+        h = 42;
+        function h() {}
+    }
+    assert(h, 42);
+
+    let k = 42;
+    {
+        function k() {}
+        function k() {}
+    }
+    assert(k, 42);
+}
+
 test_closure1();
 test_closure2();
 test_closure3();
@@ -219,3 +266,4 @@ test_arrow_function();
 test_with();
 test_eval_closure();
 test_eval_const();
+test_block_function();

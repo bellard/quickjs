@@ -25163,13 +25163,13 @@ static int define_var(JSParseState *s, JSFunctionDef *fd, JSAtom name,
         if (idx >= 0) {
             if (idx < GLOBAL_VAR_OFFSET) {
                 if (fd->vars[idx].scope_level == fd->scope_level) {
-                    /* same scope: in non strict mode, functions
-                       can be redefined (annex B.3.3.4). */
-                    if (!(!(fd->js_mode & JS_MODE_STRICT) &&
-                          var_def_type == JS_VAR_DEF_FUNCTION_DECL &&
-                          fd->vars[idx].var_kind == JS_VAR_FUNCTION_DECL)) {
-                        goto redef_lex_error;
-                    }
+                    /* In non-strict mode the last function declaration
+                       initializes the shared block binding (Annex B). */
+                    if (!(fd->js_mode & JS_MODE_STRICT) &&
+                        var_def_type == JS_VAR_DEF_FUNCTION_DECL &&
+                        fd->vars[idx].var_kind == JS_VAR_FUNCTION_DECL)
+                        return idx;
+                    goto redef_lex_error;
                 } else if (fd->vars[idx].var_kind == JS_VAR_CATCH && (fd->vars[idx].scope_level + 2) == fd->scope_level) {
                     goto redef_lex_error;
                 }
@@ -30207,9 +30207,6 @@ static __exception int js_parse_statement_or_decl(JSParseState *s,
             int label1, label2, mask;
             if (next_token(s))
                 goto fail;
-            /* create a new scope for `let f;if(1) function f(){}` */
-            if (push_scope(s) < 0)
-                goto fail;
             set_eval_ret_undefined(s);
             if (js_parse_expr_paren(s))
                 goto fail;
@@ -30234,7 +30231,6 @@ static __exception int js_parse_statement_or_decl(JSParseState *s,
                 label1 = label2;
             }
             emit_label(s, label1);
-            pop_scope(s);
         }
         break;
     case TOK_WHILE:
@@ -30812,10 +30808,16 @@ static __exception int js_parse_statement_or_decl(JSParseState *s,
                 goto fail;
             }
         parse_func_var:
+            /* An unbraced function in either arm of an if statement
+               has its own implicit block (Annex B.3.4). */
+            if (decl_mask == DECL_MASK_FUNC && push_scope(s) < 0)
+                goto fail;
             if (js_parse_function_decl(s, JS_PARSE_FUNC_VAR,
                                        JS_FUNC_NORMAL, JS_ATOM_NULL,
                                        s->token.ptr))
                 goto fail;
+            if (decl_mask == DECL_MASK_FUNC)
+                pop_scope(s);
             break;
         } else if (is_using(s)) {
             JSFunctionDef *fd = s->cur_func;
@@ -38053,9 +38055,13 @@ static __exception int js_parse_function_decl2(JSParseState *s,
     }
 
     if (func_type == JS_PARSE_FUNC_VAR) {
+        /* Only enclosing lexical declarations prevent the Annex B copy.
+           A previous declaration in this block shares the same binding. */
+        int parent_scope = fd->scopes[fd->scope_level].parent;
         if (!(fd->js_mode & JS_MODE_STRICT)
         && func_kind == JS_FUNC_NORMAL
-        &&  find_lexical_decl(ctx, fd, func_name, fd->scope_first, FALSE) < 0
+        &&  find_lexical_decl(ctx, fd, func_name,
+                               get_first_lexical_var(fd, parent_scope), FALSE) < 0
         &&  !((func_idx = find_var(ctx, fd, func_name)) >= 0 && (func_idx & ARGUMENT_VAR_OFFSET))
         &&  !(func_name == JS_ATOM_arguments && fd->has_arguments_binding)) {
             create_func_var = TRUE;
@@ -38468,8 +38474,20 @@ static __exception int js_parse_function_decl2(JSParseState *s,
                 }
             }
         } else if (func_type == JS_PARSE_FUNC_VAR) {
-            emit_op(s, OP_fclosure);
-            emit_u32(s, idx);
+            if (lexical_func_idx >= 0) {
+                /* The binding is initialized on block entry. Copy its
+                   current value when the declaration is evaluated. */
+                s->cur_func->vars[lexical_func_idx].func_pool_idx = idx;
+                if (create_func_var) {
+                    emit_op(s, OP_get_loc);
+                    emit_u16(s, lexical_func_idx);
+                }
+            } else {
+                emit_op(s, OP_fclosure);
+                emit_u32(s, idx);
+                if (create_func_var)
+                    emit_op(s, OP_dup);
+            }
             if (create_func_var) {
                 if (s->cur_func->is_global_var) {
                     JSGlobalVar *hf;
@@ -38483,11 +38501,6 @@ static __exception int js_parse_function_decl2(JSParseState *s,
                        checks) */
                     hf->scope_level = 0;
                     hf->force_init = ((s->cur_func->js_mode & JS_MODE_STRICT) != 0);
-                    /* store directly into global var, bypass lexical scope */
-                    emit_op(s, OP_dup);
-                    emit_op(s, OP_scope_put_var);
-                    emit_atom(s, func_name);
-                    emit_u16(s, 0);
                 } else {
                     /* do not call define_var to bypass lexical scope check */
                     func_idx = find_var(ctx, s->cur_func, func_name);
@@ -38496,18 +38509,13 @@ static __exception int js_parse_function_decl2(JSParseState *s,
                         if (func_idx < 0)
                             goto fail;
                     }
-                    /* store directly into local var, bypass lexical catch scope */
-                    emit_op(s, OP_dup);
-                    emit_op(s, OP_scope_put_var);
-                    emit_atom(s, func_name);
-                    emit_u16(s, 0);
                 }
+                /* Store directly into the variable scope. */
+                emit_op(s, OP_scope_put_var);
+                emit_atom(s, func_name);
+                emit_u16(s, 0);
             }
-            if (lexical_func_idx >= 0) {
-                /* lexical variable will be initialized upon entering scope */
-                s->cur_func->vars[lexical_func_idx].func_pool_idx = idx;
-                emit_op(s, OP_drop);
-            } else {
+            if (lexical_func_idx < 0) {
                 /* store function object into its lexical name */
                 /* XXX: could use OP_put_loc directly */
                 emit_op(s, OP_scope_put_var_init);
