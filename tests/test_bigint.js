@@ -280,8 +280,42 @@ function test_bigint_asintn()
     assert(BigInt.asIntN(64, 123n), 123n);
 }
 
+function test_bigint_string_compare()
+{
+    var s;
+    /* a numeric string that is too long to convert throws instead of
+       comparing as false with a pending exception */
+    s = "9".repeat(400000);
+    assertThrows(RangeError, () => s < 1n);
+    assertThrows(RangeError, () => s <= 1n);
+    assertThrows(RangeError, () => s > 1n);
+    assertThrows(RangeError, () => s >= 1n);
+    assertThrows(RangeError, () => 1n < s);
+    assertThrows(RangeError, () => 1n >= s);
+    assertThrows(RangeError, () => s == 1n);
+    assertThrows(RangeError, () => 1n != s);
+    /* strings that are not valid BigInt literals compare as false */
+    assert("abc" < 1n, false);
+    assert("abc" >= 1n, false);
+    assert(1n > "1.5", false);
+    assert(1n <= "1.5", false);
+    assert("abc" == 1n, false);
+    assert("abc" != 1n, true);
+    assert(1n == "1n", false);
+    /* valid strings compare by value */
+    assert("9".repeat(400) > 1n, true);
+    assert("9".repeat(400) == 10n ** 400n - 1n, true);
+    assert("10" > 9n, true);
+    assert(9n < "10", true);
+    assert("0x10" == 16n, true);
+    assert(" -12 " == -12n, true);
+    assert("" == 0n, true);
+    assert("12" != 12n, false);
+}
+
 test_bigint1();
 test_bigint2();
 test_bigint3();
 test_pi();
 test_bigint_asintn();
+test_bigint_string_compare();
