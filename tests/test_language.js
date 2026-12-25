@@ -638,11 +638,46 @@ function test_parse_semicolon()
 
 function test_parse_arrow_function()
 {
+    var a = 1, b = 2;
+    var async = (x, y) => x + y;
+
     assert(typeof eval("() => {}\n() => {}"), "function");
     assert(eval("() => {}\n+1"), 1);
     assert(typeof eval("x => {}\n() => {}"), "function");
     assert(typeof eval("async () => {}\n() => {}"), "function");
     assert(typeof eval("async x => {}\n() => {}"), "function");
+
+    /* parameter lists */
+    assert((() => 1)(), 1);
+    assert(((a, b,) => a + b)(1, 2), 3);
+    assert(((a = 1, b = [a, 2], c = (a, 3)) => a + b[1] + c)(), 6);
+    assert((({a, b}, [c, d] = [3, 4], ...e) => a + b + c + d + e.length)({a: 1, b: 2}), 10);
+    assert(((a, ...[b, c]) => a + b + c)(1, 2, 3), 6);
+    assert(((a = b => b, c = (d, e) => d + e) => a(1) + c(2, 3))(), 6);
+    assert(((a = `${[1, 2]}`, b = /[,)]/) => a + b.source)(), "1,2[,)]");
+    assert((async (a, b = 1) => a + b).length, 1);
+
+    /* parenthesized expressions that start like a parameter list */
+    assert((a), 1);
+    assert((a, b), 2);
+    assert((a, b) + 1, 3);
+    assert((a = 5, b), 2);
+    assert(a, 5);
+    assert(([a, b] = [6, 7], a + b), 13);
+    assert(({a, b} = {a: 8, b: 9}, a + b), 17);
+    assert(async(a, b), 17);
+    assert(async (a + 1, b), 18);
+
+    assert_throws(SyntaxError, () => eval("(a, b)\n=> 1"));
+    assert_throws(SyntaxError, () => eval("(a + b) => 1"));
+    assert_throws(SyntaxError, () => eval("(a, b.c) => 1"));
+    assert_throws(SyntaxError, () => eval("(a, 1) => 1"));
+    assert_throws(SyntaxError, () => eval("((a)) => 1"));
+    assert_throws(SyntaxError, () => eval("(a,, b) => 1"));
+    assert_throws(SyntaxError, () => eval("(a = 1 b) => 1"));
+    assert_throws(SyntaxError, () => eval("(...a, b) => 1"));
+    assert_throws(SyntaxError, () => eval("(this) => 1"));
+    assert_throws(SyntaxError, () => eval("async (a + b) => 1"));
 }
 
 /* optional chaining tests not present in test262 */
