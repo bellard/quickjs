@@ -46,6 +46,11 @@ endif
 ifndef CONFIG_M32
 CONFIG_TEMPORAL_INTL=y
 endif
+# socket API of the 'os' module (os.socket .. os.socketpair). Build with
+# CONFIG_NETWORK=n to leave it out
+ifndef CONFIG_NETWORK
+CONFIG_NETWORK=y
+endif
 
 # installation directory
 PREFIX?=/usr/local
@@ -172,6 +177,11 @@ endif
 ifdef CONFIG_TEMPORAL_INTL
 DEFINES+=-DCONFIG_TEMPORAL_INTL
 endif
+ifeq ($(CONFIG_NETWORK),y)
+DEFINES+=-DUSE_NETWORK=1
+else
+DEFINES+=-DUSE_NETWORK=0
+endif
 
 CFLAGS+=$(DEFINES)
 CFLAGS_DEBUG=$(CFLAGS) -O0
@@ -269,7 +279,9 @@ QJS_OBJS=$(OBJDIR)/qjs.o $(OBJDIR)/repl.o $(QJS_LIB_OBJS)
 
 HOST_LIBS=-lm -ldl -lpthread
 LIBS=-lm -lpthread
-ifndef CONFIG_WIN32
+ifdef CONFIG_WIN32
+LIBS+=-lws2_32
+else
 LIBS+=-ldl
 endif
 LIBS+=$(EXTRA_LIBS)
@@ -474,6 +486,9 @@ test: qjs$(EXE)
 	$(WINE) ./qjs$(EXE) tests/test_bigint.js
 	$(WINE) ./qjs$(EXE) tests/test_cyclic_import.js
 	$(WINE) ./qjs$(EXE) tests/test_worker.js
+ifeq ($(CONFIG_NETWORK),y)
+	$(WINE) ./qjs$(EXE) tests/test_socket.js
+endif
 ifndef CONFIG_WIN32
 	$(WINE) ./qjs$(EXE) tests/test_std.js
 	$(WINE) ./qjs$(EXE) tests/test_rw_handler.js
