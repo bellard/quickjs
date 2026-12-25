@@ -10011,6 +10011,12 @@ static void js_free_desc(JSContext *ctx, JSPropertyDescriptor *desc)
     JS_FreeValue(ctx, desc->value);
 }
 
+static BOOL js_typed_array_is_bigint(int class_id)
+{
+    return (class_id == JS_CLASS_BIG_INT64_ARRAY ||
+            class_id == JS_CLASS_BIG_UINT64_ARRAY);
+}
+
 /* return -1 in case of exception or TRUE or FALSE. Warning: 'val' is
    freed by the function. 'flags' is a bitmask of JS_PROP_THROW and
    JS_PROP_THROW_STRICT. 'this_obj' is the receiver. If obj !=
@@ -10131,8 +10137,7 @@ int JS_SetPropertyInternal(JSContext *ctx, JSValueConst obj,
                         }
                         if (p == p1) {
                             /* must convert the argument even if out of bound access */
-                            if (p1->class_id == JS_CLASS_BIG_INT64_ARRAY ||
-                                p1->class_id == JS_CLASS_BIG_UINT64_ARRAY) {
+                            if (js_typed_array_is_bigint(p1->class_id)) {
                                 int64_t v;
                                 if (JS_ToBigInt64Free(ctx, &v, val))
                                     return -1;
@@ -62004,6 +62009,12 @@ static JSValue js_typed_array_set_internal(JSContext *ctx,
                     src_abuf->data + src_ta->offset, src_len << shift);
             goto done;
         }
+        /* [[ContentType] must be identical */
+        if (js_typed_array_is_bigint(src_p->class_id) !=
+            js_typed_array_is_bigint(p->class_id)) {
+            JS_ThrowTypeError(ctx, "Cannot mix BigInt and other types, use explicit conversions");
+            goto fail;
+        }
         if (dest_abuf->data == src_abuf->data) {
             /* copying between the same buffer using different types of mappings
                would require a temporary buffer */
@@ -62081,7 +62092,7 @@ static JSValue js_typed_array_with(JSContext *ctx, JSValueConst this_val,
     if (idx < 0)
         idx = len + idx;
 
-    if (p->class_id == JS_CLASS_BIG_INT64_ARRAY || p->class_id == JS_CLASS_BIG_UINT64_ARRAY) {
+    if (js_typed_array_is_bigint(p->class_id)) {
         val = JS_ToBigInt(ctx, argv[1]);
     } else {
         val = JS_ToNumber(ctx, argv[1]);
@@ -64465,10 +64476,8 @@ static JSValue js_typed_array_constructor_ta(JSContext *ctx,
         memcpy(abuf->data, src_abuf->data + ta->offset, abuf->byte_length);
     } else {
         /* [[ContentType] must be identical */
-        if ((p->class_id == JS_CLASS_BIG_INT64_ARRAY ||
-             p->class_id == JS_CLASS_BIG_UINT64_ARRAY) !=
-            (classid == JS_CLASS_BIG_INT64_ARRAY ||
-             classid == JS_CLASS_BIG_UINT64_ARRAY)) {
+        if (js_typed_array_is_bigint(p->class_id) !=
+            js_typed_array_is_bigint(classid)) {
             JS_ThrowTypeError(ctx, "Cannot mix BigInt and other types, use explicit conversions");
             goto fail;
         }
