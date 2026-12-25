@@ -2249,6 +2249,8 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
         char tz[TI_TIMEZONE_BUF_SIZE];
         ti_get_default_timezone(tz, sizeof(tz));
         s->timeZone = js_strdup(ctx, tz);
+        if (!s->timeZone)
+            goto fail;
     }
     s->dateStyle = DTF_STYLE_UNSET;
     s->timeStyle = DTF_STYLE_UNSET;
@@ -2269,13 +2271,9 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
     s->required = 0;
     s->defaults = 0;
 
-    {
-        char *loc = js_intl_extract_locale(ctx, argc, argv);
-        if (!loc)
-            goto fail;
-        js_free(ctx, s->locale);
-        s->locale = loc;
-    }
+    s->locale = js_intl_extract_locale(ctx, argc, argv);
+    if (!s->locale)
+        goto fail;
 
     /* Save canonical locale with extensions for resolvedOptions, and extract
        numberingSystem and calendar from the Unicode extension. */
@@ -2297,22 +2295,12 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
             {
                 char *cal = js_intl_locale_get_unicode_key(ctx, canonical, "ca");
                 if (cal) {
-                    if (!strcasecmp(cal, "islamicc")) {
-                        js_free(ctx, cal);
-                        cal = js_strdup(ctx, "islamic-civil");
-                    } else if (!strcasecmp(cal, "ethiopic-amete-alem")) {
-                        js_free(ctx, cal);
-                        cal = js_strdup(ctx, "ethioaa");
-                    }
-                    if (cal) {
-                        int cal_enum = ti_calendar_string_to_enum(cal);
-                        if (cal_enum == CAL_UNKNOWN) {
-                            js_free(ctx, cal);
-                            s->calendar = CAL_GREGORY;
-                        } else {
-                            js_free(ctx, cal);
-                            s->calendar = cal_enum;
-                        }
+                    int cal_enum = ti_calendar_string_to_enum(cal);
+                    js_free(ctx, cal);
+                    if (cal_enum == CAL_UNKNOWN) {
+                        s->calendar = CAL_GREGORY;
+                    } else {
+                        s->calendar = cal_enum;
                     }
                 }
             }
@@ -2389,18 +2377,14 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
                 }
                 {
                     char cal_buf[64];
-                    const char *cal_str = str;
-                    if (!strcasecmp(str, "islamicc")) cal_str = "islamic-civil";
-                    else if (!strcasecmp(str, "ethiopic-amete-alem")) cal_str = "ethioaa";
-                    else {
+                    {
                         int i;
                         pstrcpy(cal_buf, sizeof(cal_buf), str);
                         for (i = 0; cal_buf[i]; i++)
                             cal_buf[i] = (char)tolower((unsigned char)cal_buf[i]);
-                        cal_str = cal_buf;
                     }
                     {
-                        int cal_enum = ti_calendar_string_to_enum(cal_str);
+                        int cal_enum = ti_calendar_string_to_enum(cal_buf);
                         if (cal_enum != CAL_UNKNOWN) {
                             s->has_calendar_option = 1;
                             s->calendar = cal_enum;
@@ -2733,7 +2717,7 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
                     js_free(ctx, v);
                 }
             }
-            dbuf_put(&db, (uint8_t *)"", (size_t)1);
+            dbuf_putc(&db, '\0');
             if (dbuf_error(&db)) {
                 dbuf_free(&db);
                 goto fail;
@@ -2741,6 +2725,8 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
             js_free(ctx, s->locale);
             s->locale = js_strdup(ctx, (char *)db.buf);
             dbuf_free(&db);
+            if (!s->locale)
+                goto fail;
         }
     }
 
