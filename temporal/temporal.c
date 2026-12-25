@@ -3799,8 +3799,7 @@ int ti_validate_timezone_identifier(JSContext *ctx, JSValueConst v, const char *
     size_t len, i;
 
     if (JS_IsUndefined(v)) {
-        *out_str = NULL;
-        return 0;
+        return JS_ThrowTypeError(ctx, "timeZone must be a string"), -1;
     }
     if (!JS_IsString(v)) {
         JS_ThrowTypeError(ctx, "timeZone must be a string");
