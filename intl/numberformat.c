@@ -139,6 +139,11 @@ static int intl_mv_parse(JSContext *ctx, IntlMV *mv, const char *str)
         int exp_val = 0;
         while (isdigit((unsigned char)*p)) {
             exp_val = exp_val * 10 + (*p - '0');
+            /* avoid too large exponents to prevent overflows */
+            if (unlikely(exp_val >= 1000000)) {
+                JS_ThrowRangeError(ctx, "exponent is too large");
+                return -1;
+            }
             p++;
         }
         if (exp_neg) exp_val = -exp_val;
