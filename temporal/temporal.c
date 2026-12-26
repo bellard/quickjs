@@ -534,6 +534,85 @@ static int ti_parse_temporal_calendar_string(JSContext *ctx, JSValue val, Calend
     return 0;
 }
 
+/* Return TRUE if c is an ASCII decimal digit */
+static BOOL ti_is_digit(char c)
+{
+    return (c >= '0' && c <= '9');
+}
+
+/* Return TRUE if [s, s+len) is a valid AnnotationValue:
+   AnnotationValueComponent ('-' AnnotationValueComponent)* where
+   AnnotationValueComponent is a non empty sequence of Alpha or DecimalDigit. */
+static BOOL ti_is_annotation_value(const char *s, int len)
+{
+    int i = 0;
+
+    for (;;) {
+        int n = 0;
+        while (i < len && ((s[i] >= 'a' && s[i] <= 'z') ||
+                           (s[i] >= 'A' && s[i] <= 'Z') ||
+                           ti_is_digit(s[i]))) {
+            i++;
+            n++;
+        }
+        if (n == 0)
+            return FALSE;
+        if (i == len)
+            return TRUE;
+        if (s[i++] != '-')
+            return FALSE;
+    }
+}
+
+/* Return TRUE if [s, s+len) is a valid TimeZoneIdentifier:
+   UTCOffset[~SubMinutePrecision] | TimeZoneIANAName */
+static BOOL ti_is_tz_identifier(const char *s, int len)
+{
+    int i, hour, minute;
+    char c;
+
+    if (len <= 0)
+        return FALSE;
+    if (s[0] == '+' || s[0] == '-') {
+        /* UTCOffset[~SubMinutePrecision]: +/-HH, +/-HH:MM or +/-HHMM */
+        i = 1;
+        if (i + 2 > len || !ti_is_digit(s[i]) || !ti_is_digit(s[i + 1]))
+            return FALSE;
+        hour = (s[i] - '0') * 10 + (s[i + 1] - '0');
+        i += 2;
+        minute = 0;
+        if (i < len) {
+            if (s[i] == ':')
+                i++;
+            if (i + 2 != len || !ti_is_digit(s[i]) || !ti_is_digit(s[i + 1]))
+                return FALSE;
+            minute = (s[i] - '0') * 10 + (s[i + 1] - '0');
+        }
+        return hour <= 23 && minute <= 59;
+    }
+    /* TimeZoneIANAName: TimeZoneIANANameComponent ('/' component)* */
+    i = 0;
+    for (;;) {
+        /* TimeZoneIANANameComponent: TZLeadingChar TZChar* */
+        c = s[i++];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              c == '.' || c == '_'))
+            return FALSE;
+        while (i < len) {
+            c = s[i];
+            if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                  ti_is_digit(c) || c == '.' || c == '_' ||
+                  c == '-' || c == '+'))
+                break;
+            i++;
+        }
+        if (i == len)
+            return TRUE;
+        if (s[i++] != '/' || i == len)
+            return FALSE;
+    }
+}
+
 /* Shared ISO date/time string parser for Temporal.
    Parses date, time, timezone offset/Z, and bracket annotations.
    Returns 0 on success, -1 on error (RangeError). */
@@ -1145,9 +1224,9 @@ int ti_parse_iso_datetime_string(JSContext *ctx, const char *str, TISODateTimePa
                     goto error;
                 val_len = (int)(p - val_start);
 
-                /* Validate key characters */
+                /* Validate key characters (AKeyLeadingChar AKeyChar*) */
                 {
-                    int valid = 1;
+                    int valid = (key_len > 0);
                     for (i = 0; i < key_len; i++) {
                         char c = key_start[i];
                         if (i == 0) {
@@ -1161,6 +1240,10 @@ int ti_parse_iso_datetime_string(JSContext *ctx, const char *str, TISODateTimePa
                     if (!valid)
                         goto error;
                 }
+
+                /* Validate value characters (AnnotationValue) */
+                if (!ti_is_annotation_value(val_start, val_len))
+                    goto error;
 
                 if (key_len == 4 && memcmp(key_start, "u-ca", 4) == 0) {
                     cal_annotation_count++;
@@ -1184,19 +1267,12 @@ int ti_parse_iso_datetime_string(JSContext *ctx, const char *str, TISODateTimePa
                         goto error;
                 }
             } else if (*p == ']') {
+                /* TimeZoneAnnotation: the content must be a well formed
+                   TimeZoneIdentifier even if it is ignored */
+                if (!ti_is_tz_identifier(key_start, key_len))
+                    goto error;
                 tz_annotation_count++;
-                if (!out->has_tz_annotation && key_len > 0 && key_len < 64) {
-                    /* Reject sub-minute offsets in timezone annotations */
-                    if (key_start[0] == '+' || key_start[0] == '-') {
-                        int colon_count = 0;
-                        int j;
-                        for (j = 0; j < key_len; j++) {
-                            if (key_start[j] == ':')
-                                colon_count++;
-                        }
-                        if (colon_count >= 2 || (colon_count == 0 && key_len > 5))
-                            goto error;
-                    }
+                if (!out->has_tz_annotation && key_len < 64) {
                     memcpy(out->tz_annotation, key_start, (size_t)key_len);
                     out->tz_annotation[key_len] = '\0';
                     out->has_tz_annotation = 1;
