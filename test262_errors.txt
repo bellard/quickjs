@@ -14,7 +14,21 @@ test262/test/built-ins/Temporal/PlainYearMonth/prototype/since/argument-string-i
 test262/test/built-ins/Temporal/PlainYearMonth/prototype/until/argument-string-invalid.js:11: Test262Error: "1976-11[?]" is not a valid PlainYearMonth string Expected a RangeError to be thrown but no exception was thrown at all
 test262/test/built-ins/Temporal/ZonedDateTime/prototype/since/rounding-at-limits.js:20: Test262Error: rounding up to the maximum requires a following day outside the epoch nanoseconds range Expected a RangeError to be thrown but no exception was thrown at all
 test262/test/built-ins/Temporal/ZonedDateTime/prototype/until/rounding-at-limits.js:20: Test262Error: rounding up to the maximum requires a following day outside the epoch nanoseconds range Expected a RangeError to be thrown but no exception was thrown at all
+test262/test/intl402/Collator/prototype/compare/bound-compare-stored-in-instance.js:19: Test262Error: compare getter returns the same bound compare function Expected SameValue(«function () {
+    [native code]
+}», «function () {
+    [native code]
+}») to be true
+test262/test/intl402/DateTimeFormat/prototype/format/bound-format-stored-in-instance.js:19: Test262Error: format getter returns the same bound format function Expected SameValue(«function () {
+    [native code]
+}», «function () {
+    [native code]
+}») to be true
 test262/test/intl402/Locale/prototype/getNumberingSystems/selected-outputs.js:13: Test262Error: 'ar' has numbering system 'arab'
+test262/test/intl402/NumberFormat/prototype/format/intl-mathematical-bounds.js:69: Test262Error: giant decimal string values round to infinity Expected SameValue(«"179,769,313,486,231,580,793,728,971,405,303,415,079,934,132,710,037,826,936,173"», «"∞"») to be true
+test262/test/intl402/PluralRules/prototype/select/bigint.js:44: TypeError: cannot convert bigint to number
+test262/test/intl402/PluralRules/prototype/select/string-rounding-mode.js:17: Test262Error: 1.0000000000000001 as a String rounds up to 2 Expected SameValue(«"one"», «"other"») to be true
+test262/test/intl402/PluralRules/prototype/selectRange/bigint.js:49: TypeError: cannot convert bigint to number
 test262/test/intl402/Temporal/PlainDate/from/calendar-invalid-era-empty-string.js:38: TypeError: era and eraYear must both be present
 test262/test/intl402/Temporal/PlainDateTime/from/calendar-invalid-era-empty-string.js:38: TypeError: era and eraYear must both be present
 test262/test/intl402/Temporal/PlainYearMonth/from/calendar-invalid-era-empty-string.js:38: TypeError: era and eraYear must both be present
