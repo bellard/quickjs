@@ -1,6 +1,5 @@
 test262/test/annexB/language/function-code/block-decl-func-skip-arguments.js:56: Test262Error: Expected SameValue(«"object"», «"function"») to be true
 test262/test/built-ins/Array/prototype/sort/precise-length-1-no-access.js:15: Test262Error: index 0 must not be read or written Expected SameValue(«2», «0») to be true
-test262/test/built-ins/Temporal/Duration/from/argument-string-invalid.js:56: Test262Error: Expected a RangeError to be thrown but no exception was thrown at all
 test262/test/built-ins/Temporal/ZonedDateTime/prototype/since/rounding-at-limits.js:20: Test262Error: rounding up to the maximum requires a following day outside the epoch nanoseconds range Expected a RangeError to be thrown but no exception was thrown at all
 test262/test/built-ins/Temporal/ZonedDateTime/prototype/until/rounding-at-limits.js:20: Test262Error: rounding up to the maximum requires a following day outside the epoch nanoseconds range Expected a RangeError to be thrown but no exception was thrown at all
 test262/test/intl402/Collator/prototype/compare/bound-compare-stored-in-instance.js:19: Test262Error: compare getter returns the same bound compare function Expected SameValue(«function () {
