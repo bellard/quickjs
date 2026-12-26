@@ -906,6 +906,14 @@ function test_regexp()
 
     /* syntax check */
     assert(/-&&/v.test("-&&"), true);
+
+    /* legacy regexp properties */
+    /a(b)c/.test("abc");
+    assert(RegExp.$1, "b");
+    assert(RegExp.$_, "abc");
+    RegExp.$_ = "def";
+    assert(RegExp.$_, "def");
+    assert(RegExp.$1, "b");
 }
 
 function test_symbol()
