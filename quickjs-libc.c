@@ -38,6 +38,8 @@
 #include <sys/stat.h>
 #include <dirent.h>
 #if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <conio.h>
 #include <utime.h>
@@ -47,6 +49,12 @@
 #include <sys/ioctl.h>
 #include <sys/wait.h>
 #include <poll.h>
+#include <sys/types.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <netinet/ip.h>
+#include <arpa/inet.h>
+#include <netdb.h>
 
 #if defined(__FreeBSD__)
 extern char **environ;
@@ -81,9 +89,14 @@ typedef sig_t sighandler_t;
 #define PATH_MAX 4096
 #endif
 
-/* TODO:
-   - add socket calls
-*/
+typedef enum {
+    MAGIC_SOCKET_RECV,
+    MAGIC_SOCKET_SEND,
+    MAGIC_SOCKET_RECVFROM,
+    MAGIC_SOCKET_SENDTO,
+    MAGIC_SOCKET_CONNECT,
+    MAGIC_SOCKET_ACCEPT,
+} MagicSocket;
 
 typedef struct {
     struct list_head link;
@@ -91,6 +104,22 @@ typedef struct {
     int poll_fd_index; /* temporary use in js_os_poll() */
     JSValue rw_func[2];
 } JSOSRWHandler;
+
+typedef struct {
+    struct list_head link;
+    int sockfd;
+    MagicSocket magic;
+    size_t length;
+    JSValue bufval;
+    struct sockaddr_storage sockaddr; /* destination of sendto() */
+    socklen_t sockaddr_len;
+    JSValue resolve;
+    JSValue reject;
+    int poll_fd_index; /* temporary use in js_os_poll() */
+#ifdef _WIN32
+    WSAEVENT event; /* signaled when the socket may be ready */
+#endif
+} JSOSSockHandler;
 
 typedef struct {
     struct list_head link;
@@ -147,6 +176,7 @@ typedef struct {
 
 typedef struct JSThreadState {
     struct list_head os_rw_handlers; /* list of JSOSRWHandler.link */
+    struct list_head os_sock_handlers; /* list of JSOSSockHandler.link */
     struct list_head os_signal_handlers; /* list JSOSSignalHandler.link */
     struct list_head os_timers; /* list of JSOSTimer.link */
     struct list_head port_list; /* list of JSWorkerMessageHandler.link */
@@ -161,7 +191,14 @@ typedef struct JSThreadState {
 #if !defined(_WIN32)
     struct pollfd *poll_fds;
     int poll_fds_size;
-#endif    
+#else
+    BOOL wsa_started;
+    /* sockets created by os.socket() and os.accept(): their handles are
+       not CRT file descriptors */
+    SOCKET *sockets;
+    int sockets_count;
+    int sockets_size;
+#endif
 } JSThreadState;
 
 static uint64_t os_pending_signals;
@@ -175,6 +212,155 @@ static void js_std_dbuf_init(JSContext *ctx, DynBuf *s)
 static BOOL my_isdigit(int c)
 {
     return (c >= '0' && c <= '9');
+}
+
+#if defined(_WIN32)
+#define JS_SOCK_EINVAL (-WSAEINVAL)
+#define JS_SOCK_EBADF (-WSAENOTSOCK)
+#else
+#define JS_SOCK_EINVAL (-EINVAL)
+#define JS_SOCK_EBADF (-EBADF)
+#endif
+
+/* report EPIPE instead of raising SIGPIPE when the peer is gone */
+#if defined(MSG_NOSIGNAL)
+#define JS_SOCK_SEND_FLAGS MSG_NOSIGNAL
+#else
+#define JS_SOCK_SEND_FLAGS 0
+#endif
+
+/* maximum length of a single recv()/send(): Winsock takes an int */
+#define JS_SOCK_MAX_LEN INT_MAX
+
+/* return the address family of a socket or -1 if unknown */
+static int js_socket_family(int sockfd)
+{
+#if defined(_WIN32)
+    /* getsockname() fails if the socket is not bound */
+    WSAPROTOCOL_INFOW info;
+    int len = sizeof(info);
+    if (getsockopt(sockfd, SOL_SOCKET, SO_PROTOCOL_INFOW, (char *)&info, &len) == 0)
+        return info.iAddressFamily;
+#else
+    struct sockaddr_storage saddr;
+    socklen_t len = sizeof(saddr);
+    if (getsockname(sockfd, (struct sockaddr *)&saddr, &len) == 0)
+        return saddr.ss_family;
+#endif
+    return -1;
+}
+
+/* Convert the JS socket address 'addr' to 'sockaddr'. The family defaults
+   to the one of 'sockfd'. Return the length of the address or -1 with an
+   exception. */
+static int JS_ToSockaddrStruct(JSContext *ctx, JSValueConst addr,
+                               struct sockaddr_storage *sockaddr, int sockfd)
+{
+    JSValue val;
+    const char *addr_str;
+    uint32_t port;
+    int family, ret, len;
+
+    memset(sockaddr, 0, sizeof(*sockaddr));
+    if (!JS_IsObject(addr)) {
+        JS_ThrowTypeError(ctx, "invalid socket address");
+        return -1;
+    }
+    val = JS_GetPropertyStr(ctx, addr, "addr");
+    if (JS_IsException(val))
+        return -1;
+    addr_str = JS_ToCString(ctx, val);
+    JS_FreeValue(ctx, val);
+    if (!addr_str)
+        return -1;
+
+    val = JS_GetPropertyStr(ctx, addr, "family");
+    if (JS_IsException(val))
+        goto fail;
+    if (JS_IsUndefined(val)) {
+        family = js_socket_family(sockfd);
+        if (family != AF_INET && family != AF_INET6)
+            family = strchr(addr_str, ':') ? AF_INET6 : AF_INET;
+    } else {
+        ret = JS_ToInt32(ctx, &family, val);
+        JS_FreeValue(ctx, val);
+        if (ret)
+            goto fail;
+    }
+
+    if (family == AF_INET) {
+        ret = inet_pton(AF_INET, addr_str, &((struct sockaddr_in *)sockaddr)->sin_addr);
+        len = sizeof(struct sockaddr_in);
+    } else if (family == AF_INET6) {
+        ret = inet_pton(AF_INET6, addr_str, &((struct sockaddr_in6 *)sockaddr)->sin6_addr);
+        len = sizeof(struct sockaddr_in6);
+    } else {
+        JS_ThrowTypeError(ctx, "unsupported address family %d", family);
+        goto fail;
+    }
+    if (ret != 1) {
+        JS_ThrowTypeError(ctx, "invalid address '%s'", addr_str);
+        goto fail;
+    }
+    JS_FreeCString(ctx, addr_str);
+
+    val = JS_GetPropertyStr(ctx, addr, "port");
+    if (JS_IsException(val))
+        return -1;
+    ret = JS_ToUint32(ctx, &port, val);
+    JS_FreeValue(ctx, val);
+    if (ret)
+        return -1;
+    if (port > 65535) {
+        JS_ThrowRangeError(ctx, "invalid port %u", port);
+        return -1;
+    }
+    sockaddr->ss_family = family;
+    if (family == AF_INET)
+        ((struct sockaddr_in *)sockaddr)->sin_port = htons(port);
+    else
+        ((struct sockaddr_in6 *)sockaddr)->sin6_port = htons(port);
+    return len;
+ fail:
+    JS_FreeCString(ctx, addr_str);
+    return -1;
+}
+
+static JSValue JS_ToSockaddrObj(JSContext *ctx, const struct sockaddr_storage *sockaddr)
+{
+    char ip_str[INET6_ADDRSTRLEN];
+    const char *ip = NULL;
+    int port = 0;
+    JSValue obj, addr;
+
+    if (sockaddr->ss_family == AF_INET) {
+        const struct sockaddr_in *sin = (const struct sockaddr_in *)sockaddr;
+        port = ntohs(sin->sin_port);
+        ip = inet_ntop(AF_INET, &sin->sin_addr, ip_str, sizeof(ip_str));
+    } else if (sockaddr->ss_family == AF_INET6) {
+        const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)sockaddr;
+        port = ntohs(sin6->sin6_port);
+        ip = inet_ntop(AF_INET6, &sin6->sin6_addr, ip_str, sizeof(ip_str));
+    }
+    addr = ip ? JS_NewString(ctx, ip) : JS_NULL;
+    if (JS_IsException(addr))
+        return addr;
+    obj = JS_NewObject(ctx);
+    if (JS_IsException(obj)) {
+        JS_FreeValue(ctx, addr);
+        return obj;
+    }
+    if (JS_DefinePropertyValueStr(ctx, obj, "family", JS_NewInt32(ctx, sockaddr->ss_family), JS_PROP_C_W_E) < 0 ||
+        JS_DefinePropertyValueStr(ctx, obj, "port", JS_NewInt32(ctx, port), JS_PROP_C_W_E) < 0) {
+        JS_FreeValue(ctx, addr);
+        goto fail;
+    }
+    if (JS_DefinePropertyValueStr(ctx, obj, "addr", addr, JS_PROP_C_W_E) < 0)
+        goto fail;
+    return obj;
+ fail:
+    JS_FreeValue(ctx, obj);
+    return JS_EXCEPTION;
 }
 
 /* XXX: use 'o' and 'O' for object using JS_PrintValue() ? */
@@ -989,6 +1175,99 @@ static ssize_t js_get_errno(ssize_t ret)
     return ret;
 }
 
+static ssize_t js_get_sockerrno(ssize_t ret)
+{
+#if defined(_WIN32)
+    if (ret == -1 || ret == INVALID_SOCKET)
+        ret = -WSAGetLastError();
+#else
+    if (ret == -1)
+        ret = -errno;
+#endif
+    return ret;
+}
+
+#if defined(_WIN32)
+static int win_sock_find(JSThreadState *ts, int sockfd)
+{
+    int i;
+    for (i = 0; i < ts->sockets_count; i++) {
+        if (ts->sockets[i] == (SOCKET)sockfd)
+            return i;
+    }
+    return -1;
+}
+
+/* return 0 or -1 if out of memory */
+static int win_sock_register(JSThreadState *ts, int sockfd)
+{
+    SOCKET *tab;
+    int size;
+    if (ts->sockets_count >= ts->sockets_size) {
+        size = max_int(16, ts->sockets_size * 3 / 2);
+        tab = realloc(ts->sockets, size * sizeof(ts->sockets[0]));
+        if (!tab)
+            return -1;
+        ts->sockets = tab;
+        ts->sockets_size = size;
+    }
+    ts->sockets[ts->sockets_count++] = (SOCKET)sockfd;
+    return 0;
+}
+
+static void win_sock_unregister(JSThreadState *ts, int idx)
+{
+    ts->sockets[idx] = ts->sockets[--ts->sockets_count];
+}
+#endif
+
+static void js_closesocket(int sockfd)
+{
+#if defined(_WIN32)
+    closesocket(sockfd);
+#else
+    close(sockfd);
+#endif
+}
+
+/* Make a new socket non-blocking and not inherited by child processes,
+   then register it. Close it and return a negative error code on
+   failure. */
+static int js_sock_setup(JSContext *ctx, int sockfd, BOOL nonblock_done)
+{
+    JSThreadState *ts = JS_GetRuntimeOpaque(JS_GetRuntime(ctx));
+    int ret = 0;
+#if defined(_WIN32)
+    u_long mode = 1;
+    (void)nonblock_done;
+    if (ioctlsocket(sockfd, FIONBIO, &mode))
+        ret = js_get_sockerrno(-1);
+    else
+        SetHandleInformation((HANDLE)(SOCKET)sockfd, HANDLE_FLAG_INHERIT, 0);
+    if (!ret && win_sock_register(ts, sockfd))
+        ret = -WSAENOBUFS;
+#else
+    int flags;
+    (void)ts;
+    if (!nonblock_done) {
+        flags = fcntl(sockfd, F_GETFL, 0);
+        if (flags < 0 || fcntl(sockfd, F_SETFL, flags | O_NONBLOCK) < 0 ||
+            fcntl(sockfd, F_SETFD, FD_CLOEXEC) < 0)
+            ret = -errno;
+    }
+#if defined(SO_NOSIGPIPE) && !defined(MSG_NOSIGNAL)
+    if (!ret) {
+        int one = 1;
+        if (setsockopt(sockfd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one)))
+            ret = -errno;
+    }
+#endif
+#endif
+    if (ret)
+        js_closesocket(sockfd);
+    return ret;
+}
+
 static JSValue js_std_strerror(JSContext *ctx, JSValueConst this_val,
                                      int argc, JSValueConst *argv)
 {
@@ -1700,6 +1979,9 @@ static const JSCFunctionListEntry js_std_error_props[] = {
     DEF(EPERM),
     DEF(EPIPE),
     DEF(EBADF),
+    DEF(EAGAIN),
+    DEF(EINPROGRESS),
+    DEF(EWOULDBLOCK),
 #undef DEF
 };
 
@@ -1822,12 +2104,21 @@ static JSValue js_os_open(JSContext *ctx, JSValueConst this_val,
     return JS_NewInt32(ctx, ret);
 }
 
+static void js_sock_cancel(JSContext *ctx, int sockfd);
+static int js_sock_close(JSContext *ctx, int sockfd);
+
 static JSValue js_os_close(JSContext *ctx, JSValueConst this_val,
                            int argc, JSValueConst *argv)
 {
     int fd, ret;
     if (JS_ToInt32(ctx, &fd, argv[0]))
         return JS_EXCEPTION;
+    js_sock_cancel(ctx, fd);
+#if defined(_WIN32)
+    /* sockets are not CRT file descriptors on Windows */
+    if (win_sock_find(JS_GetRuntimeOpaque(JS_GetRuntime(ctx)), fd) >= 0)
+        return JS_NewInt32(ctx, js_sock_close(ctx, fd));
+#endif
     ret = js_get_errno(close(fd));
     return JS_NewInt32(ctx, ret);
 }
@@ -2069,6 +2360,109 @@ static void free_rw_handler(JSRuntime *rt, JSOSRWHandler *rh)
         JS_FreeValueRT(rt, rh->rw_func[i]);
     }
     js_free_rt(rt, rh);
+}
+
+/* windows specific socket utilities */
+#if defined(_WIN32)
+static long win_sock_net_events(MagicSocket magic)
+{
+    switch (magic) {
+    case MAGIC_SOCKET_ACCEPT:
+        return FD_ACCEPT;
+    case MAGIC_SOCKET_CONNECT:
+        return FD_CONNECT;
+    case MAGIC_SOCKET_SEND:
+    case MAGIC_SOCKET_SENDTO:
+        return FD_WRITE | FD_CLOSE;
+    default:
+        return FD_READ | FD_CLOSE;
+    }
+}
+
+static WSAEVENT win_sock_find_event(JSThreadState *ts, int sockfd)
+{
+    struct list_head *el;
+    list_for_each(el, &ts->os_sock_handlers) {
+        JSOSSockHandler *sh = list_entry(el, JSOSSockHandler, link);
+        if (sh->sockfd == sockfd)
+            return sh->event;
+    }
+    return WSA_INVALID_EVENT;
+}
+
+/* Must be called after a handler of 'sockfd' was added or removed.
+   so the event is signaled and remaining handlers are checked again:
+   WSAEventSelect() clears the network events already recorded. */
+static void win_sock_update_events(JSThreadState *ts, int sockfd, WSAEVENT event)
+{
+    struct list_head *el;
+    long mask = 0;
+    list_for_each(el, &ts->os_sock_handlers) {
+        JSOSSockHandler *sh = list_entry(el, JSOSSockHandler, link);
+        if (sh->sockfd == sockfd)
+            mask |= win_sock_net_events(sh->magic);
+    }
+    if (mask) {
+        WSAEventSelect(sockfd, event, mask);
+        WSASetEvent(event);
+    } else {
+        WSAEventSelect(sockfd, NULL, 0); /* may fail if the socket is closed */
+        WSACloseEvent(event);
+    }
+}
+
+static BOOL win_sock_ready(JSOSSockHandler *sh)
+{
+    fd_set rfds, wfds, efds;
+    struct timeval tv = { 0, 0 };
+    SOCKET s = (SOCKET)sh->sockfd;
+    int ret;
+
+    FD_ZERO(&rfds);
+    FD_ZERO(&wfds);
+    FD_ZERO(&efds);
+    if (win_sock_net_events(sh->magic) & (FD_READ | FD_ACCEPT))
+        FD_SET(s, &rfds);
+    else
+        FD_SET(s, &wfds);
+    if (sh->magic == MAGIC_SOCKET_CONNECT)
+        FD_SET(s, &efds); /* connection failure */
+    ret = select(0, &rfds, &wfds, &efds, &tv);
+    return ret != 0;
+}
+#endif
+
+static void free_sock_handler(JSRuntime *rt, JSOSSockHandler *sh)
+{
+    list_del(&sh->link);
+#if defined(_WIN32)
+    win_sock_update_events(JS_GetRuntimeOpaque(rt), sh->sockfd, sh->event);
+#endif
+    JS_FreeValueRT(rt, sh->bufval);
+    JS_FreeValueRT(rt, sh->resolve);
+    JS_FreeValueRT(rt, sh->reject);
+    js_free_rt(rt, sh);
+}
+
+/* add a pending socket operation: return -1 on failure */
+static int add_sock_handler(JSContext *ctx, JSOSSockHandler *sh)
+{
+    JSThreadState *ts = JS_GetRuntimeOpaque(JS_GetRuntime(ctx));
+#if defined(_WIN32)
+    sh->event = win_sock_find_event(ts, sh->sockfd);
+    if (sh->event == WSA_INVALID_EVENT) {
+        sh->event = WSACreateEvent();
+        if (sh->event == WSA_INVALID_EVENT) {
+            JS_ThrowInternalError(ctx, "WSACreateEvent failed (%d)", WSAGetLastError());
+            return -1;
+        }
+    }
+#endif
+    list_add_tail(&sh->link, &ts->os_sock_handlers);
+#if defined(_WIN32)
+    win_sock_update_events(ts, sh->sockfd, sh->event);
+#endif
+    return 0;
 }
 
 static JSValue js_os_setReadHandler(JSContext *ctx, JSValueConst this_val,
@@ -2483,6 +2877,162 @@ static int handle_posted_message(JSRuntime *rt, JSContext *ctx,
 }
 #endif /* !USE_WORKER */
 
+/* value of the promise of a socket operation */
+static JSValue js_sock_result(JSContext *ctx, JSOSSockHandler *sh, int err,
+                              const struct sockaddr_storage *sockaddr)
+{
+    JSValue arr, addr;
+
+    if (sh->magic != MAGIC_SOCKET_ACCEPT && sh->magic != MAGIC_SOCKET_RECVFROM)
+        return JS_NewInt32(ctx, err);
+    addr = JS_ToSockaddrObj(ctx, sockaddr);
+    if (JS_IsException(addr))
+        return addr;
+    arr = JS_NewArray(ctx);
+    if (JS_IsException(arr)) {
+        JS_FreeValue(ctx, addr);
+        return arr;
+    }
+    if (JS_DefinePropertyValueUint32(ctx, arr, 0, JS_NewInt32(ctx, err), JS_PROP_C_W_E) < 0) {
+        JS_FreeValue(ctx, addr);
+        goto fail;
+    }
+    if (JS_DefinePropertyValueUint32(ctx, arr, 1, addr, JS_PROP_C_W_E) < 0)
+        goto fail;
+    return arr;
+ fail:
+    JS_FreeValue(ctx, arr);
+    return JS_EXCEPTION;
+}
+
+/* close a socket returned to JS and forget it */
+static int js_sock_close(JSContext *ctx, int sockfd)
+{
+#if defined(_WIN32)
+    JSThreadState *ts = JS_GetRuntimeOpaque(JS_GetRuntime(ctx));
+    int idx = win_sock_find(ts, sockfd);
+    if (idx >= 0)
+        win_sock_unregister(ts, idx);
+    return closesocket(sockfd) ? js_get_sockerrno(-1) : 0;
+#else
+    return js_get_errno(close(sockfd));
+#endif
+}
+
+/* resolve (err >= 0) or reject the promise of 'sh', then free it */
+static void js_sock_settle(JSContext *ctx, JSOSSockHandler *sh, int err,
+                           const struct sockaddr_storage *sockaddr)
+{
+    JSValue promiseval, func, retval;
+
+    promiseval = js_sock_result(ctx, sh, err, sockaddr);
+    if (JS_IsException(promiseval)) {
+        /* reject with the exception (e.g. out of memory) */
+        if (sh->magic == MAGIC_SOCKET_ACCEPT && err >= 0)
+            js_sock_close(ctx, err);
+        promiseval = JS_GetException(ctx);
+        err = -1;
+    }
+
+    /* 'func' might be destroyed when calling itself (if it frees the
+       handler), so must take extra care */
+    func = JS_DupValue(ctx, err < 0 ? sh->reject : sh->resolve);
+    retval = JS_Call(ctx, func, JS_UNDEFINED, 1, (JSValueConst *)&promiseval);
+    JS_FreeValue(ctx, func);
+
+    if (JS_IsException(retval)) {
+        js_std_dump_error(ctx);
+    } else {
+        JS_FreeValue(ctx, retval);
+    }
+    JS_FreeValue(ctx, promiseval);
+    free_sock_handler(JS_GetRuntime(ctx), sh);
+}
+
+/* reject the pending operations of a socket which is being closed:
+   otherwise they could run on a new socket reusing the same number */
+static void js_sock_cancel(JSContext *ctx, int sockfd)
+{
+    JSThreadState *ts = JS_GetRuntimeOpaque(JS_GetRuntime(ctx));
+    struct sockaddr_storage sockaddr;
+    struct list_head *el, *el1;
+
+    memset(&sockaddr, 0, sizeof(sockaddr));
+    list_for_each_safe(el, el1, &ts->os_sock_handlers) {
+        JSOSSockHandler *sh = list_entry(el, JSOSSockHandler, link);
+        if (sh->sockfd == sockfd)
+            js_sock_settle(ctx, sh, JS_SOCK_EBADF, &sockaddr);
+    }
+}
+
+static void handle_socket_message(JSContext *ctx, JSOSSockHandler *sh)
+{
+    int err = 0;
+    struct sockaddr_storage sockaddr;
+    socklen_t addr_len = sizeof(sockaddr);
+    uint8_t *buf = NULL;
+    size_t buf_len;
+
+    memset(&sockaddr, 0, sizeof(sockaddr));
+    if (!JS_IsUndefined(sh->bufval)) {
+        /* the buffer may have been detached or resized since the call */
+        buf = JS_GetArrayBuffer(ctx, &buf_len, sh->bufval);
+        if (!buf)
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        if (!buf || buf_len < sh->length) {
+            err = JS_SOCK_EINVAL;
+            goto done;
+        }
+    }
+
+    if (sh->magic == MAGIC_SOCKET_RECV) {
+        err = js_get_sockerrno(recv(sh->sockfd, (char *)buf, sh->length, 0));
+    } else if (sh->magic == MAGIC_SOCKET_SEND) {
+        err = js_get_sockerrno(send(sh->sockfd, (char *)buf, sh->length, JS_SOCK_SEND_FLAGS));
+    } else if (sh->magic == MAGIC_SOCKET_RECVFROM) {
+        err = js_get_sockerrno(recvfrom(sh->sockfd, (char *)buf, sh->length, 0, (struct sockaddr *)&sockaddr, &addr_len));
+    } else if (sh->magic == MAGIC_SOCKET_SENDTO) {
+        err = js_get_sockerrno(sendto(sh->sockfd, (char *)buf, sh->length, JS_SOCK_SEND_FLAGS, (const struct sockaddr *)&sh->sockaddr, sh->sockaddr_len));
+    } else if (sh->magic == MAGIC_SOCKET_CONNECT) {
+        int so_error = 0;
+        socklen_t len = sizeof(so_error);
+        if (getsockopt(sh->sockfd, SOL_SOCKET, SO_ERROR, (char *)&so_error, &len))
+            err = js_get_sockerrno(-1);
+        else
+            err = -so_error;
+    } else if (sh->magic == MAGIC_SOCKET_ACCEPT) {
+        BOOL nonblock_done = FALSE;
+#if defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC)
+        err = js_get_sockerrno(accept4(sh->sockfd, (struct sockaddr *)&sockaddr, &addr_len,
+                                       SOCK_NONBLOCK | SOCK_CLOEXEC));
+        nonblock_done = TRUE;
+#else
+        err = js_get_sockerrno(accept(sh->sockfd, (struct sockaddr *)&sockaddr, &addr_len));
+#endif
+        if (err >= 0) {
+            int ret;
+#if defined(_WIN32)
+            /* the accepted socket inherits the WSAEventSelect() association
+               of the listening socket */
+            WSAEventSelect(err, NULL, 0);
+#endif
+            ret = js_sock_setup(ctx, err, nonblock_done);
+            if (ret < 0)
+                err = ret;
+        }
+    }
+
+#if defined(_WIN32)
+    if (err == -WSAEWOULDBLOCK)
+        return;
+#else
+    if (err == -EAGAIN || err == -EWOULDBLOCK)
+        return;
+#endif
+ done:
+    js_sock_settle(ctx, sh, err, &sockaddr);
+}
+
 #if defined(_WIN32)
 
 static int js_os_poll(JSContext *ctx)
@@ -2500,7 +3050,7 @@ static int js_os_poll(JSContext *ctx)
     delay = JS_AtomicsPollWaiters(ctx);
 
     if (list_empty(&ts->os_rw_handlers) && list_empty(&ts->os_timers) &&
-        list_empty(&ts->port_list) && delay < 0) {
+        list_empty(&ts->port_list) && list_empty(&ts->os_sock_handlers) && delay < 0) {
         return -1; /* no more events */
     }
     
@@ -2538,6 +3088,20 @@ static int js_os_poll(JSContext *ctx)
         }
     }
 
+    list_for_each(el, &ts->os_sock_handlers) {
+        JSOSSockHandler *sh = list_entry(el, JSOSSockHandler, link);
+        int i;
+        for (i = 0; i < count; i++) {
+            if (handles[i] == sh->event)
+                break;
+        }
+        if (i < count)
+            continue;
+        if (count == (int)countof(handles))
+            break;
+        handles[count++] = sh->event;
+    }
+
     list_for_each(el, &ts->port_list) {
         JSWorkerMessageHandler *port = list_entry(el, JSWorkerMessageHandler, link);
         if (JS_IsNull(port->on_message_func))
@@ -2560,9 +3124,31 @@ static int js_os_poll(JSContext *ctx)
         if (ret < count) {
             list_for_each(el, &ts->os_rw_handlers) {
                 rh = list_entry(el, JSOSRWHandler, link);
-                if (rh->fd == 0 && !JS_IsNull(rh->rw_func[0])) {
+                if (rh->fd == 0 && !JS_IsNull(rh->rw_func[0]) &&
+                    (HANDLE)_get_osfhandle(rh->fd) == handles[ret]) {
                     call_handler(ctx, rh->rw_func[0]);
                     /* must stop because the list may have been modified */
+                    goto done;
+                }
+            }
+
+            list_for_each(el, &ts->os_sock_handlers) {
+                JSOSSockHandler *sh = list_entry(el, JSOSSockHandler, link);
+                if (sh->event == handles[ret]) {
+                    WSANETWORKEVENTS net_events;
+                    /* reset the event before checking the readiness so
+                       that no network event is lost */
+                    if (WSAEnumNetworkEvents(sh->sockfd, sh->event, &net_events))
+                        WSAResetEvent(sh->event);
+                    list_for_each(el, &ts->os_sock_handlers) {
+                        sh = list_entry(el, JSOSSockHandler, link);
+                        if (sh->event == handles[ret] && win_sock_ready(sh)) {
+                            /* if sh is freed, the event is signaled again
+                               when other handlers remain */
+                            handle_socket_message(ctx, sh);
+                            goto done;
+                        }
+                    }
                     goto done;
                 }
             }
@@ -2628,6 +3214,7 @@ static int js_os_poll(JSContext *ctx)
     int min_delay, nfds, atomics_async_waker_fd_index;
     int64_t cur_time, delay;
     JSOSRWHandler *rh;
+    JSOSSockHandler *sh;
     struct list_head *el;
 
     /* only check signals in the main thread */
@@ -2650,7 +3237,7 @@ static int js_os_poll(JSContext *ctx)
     delay = JS_AtomicsPollWaiters(ctx);
 
     if (list_empty(&ts->os_rw_handlers) && list_empty(&ts->os_timers) &&
-        list_empty(&ts->port_list) && delay < 0)
+        list_empty(&ts->port_list) && list_empty(&ts->os_sock_handlers) && delay < 0)
         return -1; /* no more events */
 
     min_delay = 10000;
@@ -2694,6 +3281,20 @@ static int js_os_poll(JSContext *ctx)
         }
     }
 
+    list_for_each(el, &ts->os_sock_handlers) {
+        int events;
+        sh = list_entry(el, JSOSSockHandler, link);
+        if (sh->magic == MAGIC_SOCKET_ACCEPT ||
+            sh->magic == MAGIC_SOCKET_RECV ||
+            sh->magic == MAGIC_SOCKET_RECVFROM)
+            events = POLLIN;
+        else
+            events = POLLOUT; /* CONNECT, SEND, SENDTO */
+        sh->poll_fd_index = nfds;
+        if (js_poll_add_poll_fd(ts, &nfds, sh->sockfd, events))
+            return -1;
+    }
+
     list_for_each(el, &ts->port_list) {
         JSWorkerMessageHandler *port = list_entry(el, JSWorkerMessageHandler, link);
         if (!JS_IsNull(port->on_message_func)) {
@@ -2722,6 +3323,14 @@ static int js_os_poll(JSContext *ctx)
                 (ts->poll_fds[rh->poll_fd_index].revents & (POLLERR | POLLHUP | POLLNVAL | POLLOUT))) {
                 call_handler(ctx, rh->rw_func[1]);
                 /* must stop because the list may have been modified */
+                goto done;
+            }
+        }
+
+        list_for_each(el, &ts->os_sock_handlers) {
+            sh = list_entry(el, JSOSSockHandler, link);
+            if (ts->poll_fds[sh->poll_fd_index].revents != 0) {
+                handle_socket_message(ctx, sh);
                 goto done;
             }
         }
@@ -3545,6 +4154,304 @@ static JSValue js_os_dup2(JSContext *ctx, JSValueConst this_val,
 
 #endif /* !_WIN32 */
 
+static JSValue js_os_socket(JSContext *ctx, JSValueConst this_val,
+                            int argc, JSValueConst *argv)
+{
+    int domain, type, protocol = 0, sockfd, ret;
+    BOOL nonblock_done = FALSE;
+
+    if (JS_ToInt32(ctx, &domain, argv[0]))
+        return JS_EXCEPTION;
+    if (JS_ToInt32(ctx, &type, argv[1]))
+        return JS_EXCEPTION;
+    if (argc >= 3 && JS_ToInt32(ctx, &protocol, argv[2]))
+        return JS_EXCEPTION;
+
+#if defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC)
+    sockfd = socket(domain, type | SOCK_NONBLOCK | SOCK_CLOEXEC, protocol);
+    nonblock_done = TRUE;
+#else
+    sockfd = socket(domain, type, protocol);
+#endif
+    ret = js_get_sockerrno(sockfd);
+    if (ret < 0)
+        return JS_NewInt32(ctx, ret);
+    ret = js_sock_setup(ctx, sockfd, nonblock_done);
+    if (ret < 0)
+        return JS_NewInt32(ctx, ret);
+    return JS_NewInt32(ctx, sockfd);
+}
+
+static JSValue js_os_get_setsockopt(JSContext *ctx, JSValueConst this_val,
+                                    int argc, JSValueConst *argv, int magic)
+{
+    int sockfd, optname, ret;
+    uint8_t *optval;
+    socklen_t optlen;
+    size_t buflen;
+
+    if (JS_ToInt32(ctx, &sockfd, argv[0]))
+        return JS_EXCEPTION;
+    if (JS_ToInt32(ctx, &optname, argv[1]))
+        return JS_EXCEPTION;
+    optval = JS_GetArrayBuffer(ctx, &buflen, argv[2]);
+    if (!optval)
+        return JS_EXCEPTION;
+    optlen = buflen;
+
+    if (magic == 0)
+        ret = getsockopt(sockfd, SOL_SOCKET, optname, (char *)optval, &optlen);
+    else
+        ret = setsockopt(sockfd, SOL_SOCKET, optname, (char *)optval, optlen);
+    return JS_NewInt32(ctx, js_get_sockerrno(ret));
+}
+
+static int get_int_option(JSContext *ctx, int *pint, JSValueConst obj,
+                          const char *option)
+{
+    JSValue val;
+    int ret = 0;
+    val = JS_GetPropertyStr(ctx, obj, option);
+    if (JS_IsException(val))
+        return -1;
+    if (!JS_IsUndefined(val))
+        ret = JS_ToInt32(ctx, pint, val);
+    JS_FreeValue(ctx, val);
+    return ret;
+}
+
+static JSValue js_os_getaddrinfo(JSContext *ctx, JSValueConst this_val,
+                                 int argc, JSValueConst *argv)
+{
+    const char *node = NULL, *service = NULL;
+    struct addrinfo hints, *ai = NULL, *it;
+    JSValue obj = JS_EXCEPTION, val;
+    uint32_t idx;
+    int ret;
+
+    if (!JS_IsString(argv[0]))
+        return JS_ThrowTypeError(ctx, "node must be a string");
+    memset(&hints, 0, sizeof(hints));
+    if (JS_IsObject(argv[1])) {
+        val = JS_GetPropertyStr(ctx, argv[1], "service");
+        if (JS_IsException(val))
+            goto done;
+        if (!JS_IsUndefined(val)) {
+            service = JS_ToCString(ctx, val);
+            JS_FreeValue(ctx, val);
+            if (!service)
+                goto done;
+        }
+        if (get_int_option(ctx, &hints.ai_family, argv[1], "family") ||
+            get_int_option(ctx, &hints.ai_socktype, argv[1], "socktype"))
+            goto done;
+    }
+    node = JS_ToCString(ctx, argv[0]);
+    if (!node)
+        goto done;
+
+    ret = getaddrinfo(node, service, &hints, &ai);
+    if (ret) {
+        /* EAI_* codes are negative with glibc, positive elsewhere (WSA*
+           codes on Windows) */
+        ai = NULL;
+        obj = JS_NewInt32(ctx, ret > 0 ? -ret : ret);
+        goto done;
+    }
+    obj = JS_NewArray(ctx);
+    if (JS_IsException(obj))
+        goto done;
+    for (idx = 0, it = ai; it; it = it->ai_next, idx++) {
+        val = JS_ToSockaddrObj(ctx, (const struct sockaddr_storage *)it->ai_addr);
+        if (JS_IsException(val))
+            goto fail;
+        if (JS_DefinePropertyValueStr(ctx, val, "socktype", JS_NewInt32(ctx, it->ai_socktype), JS_PROP_C_W_E) < 0) {
+            JS_FreeValue(ctx, val);
+            goto fail;
+        }
+        if (JS_DefinePropertyValueUint32(ctx, obj, idx, val, JS_PROP_C_W_E) < 0)
+            goto fail;
+    }
+    goto done;
+ fail:
+    JS_FreeValue(ctx, obj);
+    obj = JS_EXCEPTION;
+ done:
+    if (ai)
+        freeaddrinfo(ai);
+    JS_FreeCString(ctx, service);
+    JS_FreeCString(ctx, node);
+    return obj;
+}
+
+static JSValue js_os_bind(JSContext *ctx, JSValueConst this_val,
+                          int argc, JSValueConst *argv)
+{
+    struct sockaddr_storage sockaddr;
+    int sockfd, addr_len, ret;
+
+    if (JS_ToInt32(ctx, &sockfd, argv[0]))
+        return JS_EXCEPTION;
+    addr_len = JS_ToSockaddrStruct(ctx, argv[1], &sockaddr, sockfd);
+    if (addr_len < 0)
+        return JS_EXCEPTION;
+    ret = bind(sockfd, (struct sockaddr *)&sockaddr, addr_len);
+    return JS_NewInt32(ctx, js_get_sockerrno(ret));
+}
+
+static JSValue js_os_listen(JSContext *ctx, JSValueConst this_val,
+                            int argc, JSValueConst *argv)
+{
+    int sockfd, backlog = SOMAXCONN, ret;
+
+    if (JS_ToInt32(ctx, &sockfd, argv[0]))
+        return JS_EXCEPTION;
+    if (argc >= 2 && JS_ToInt32(ctx, &backlog, argv[1]))
+        return JS_EXCEPTION;
+
+    ret = listen(sockfd, backlog);
+    return JS_NewInt32(ctx, js_get_sockerrno(ret));
+}
+
+/* return a promise settled by handle_socket_message() when the operation
+   of 'sh' completes. 'sh' is freed on error. */
+static JSValue js_sock_add_pending(JSContext *ctx, JSOSSockHandler *sh)
+{
+    JSValue promise, resolving_funcs[2];
+
+    promise = JS_NewPromiseCapability(ctx, resolving_funcs);
+    if (JS_IsException(promise))
+        goto fail;
+    sh->resolve = resolving_funcs[0];
+    sh->reject = resolving_funcs[1];
+    if (add_sock_handler(ctx, sh)) {
+        JS_FreeValue(ctx, promise);
+        promise = JS_EXCEPTION;
+        goto fail;
+    }
+    return promise;
+ fail:
+    JS_FreeValue(ctx, sh->bufval);
+    JS_FreeValue(ctx, sh->resolve);
+    JS_FreeValue(ctx, sh->reject);
+    js_free(ctx, sh);
+    return JS_EXCEPTION;
+}
+
+static JSValue js_os_connect_accept(JSContext *ctx, JSValueConst this_val,
+                                    int argc, JSValueConst *argv, int magic)
+{
+    struct sockaddr_storage sockaddr;
+    JSOSSockHandler *sh;
+    int sockfd, addr_len, ret;
+
+    if (JS_ToInt32(ctx, &sockfd, argv[0]))
+        return JS_EXCEPTION;
+
+    if (magic == MAGIC_SOCKET_CONNECT) {
+        addr_len = JS_ToSockaddrStruct(ctx, argv[1], &sockaddr, sockfd);
+        if (addr_len < 0)
+            return JS_EXCEPTION;
+        ret = connect(sockfd, (struct sockaddr *)&sockaddr, addr_len);
+        ret = js_get_sockerrno(ret);
+        /* 0: connected immediately (e.g. datagram sockets). The result is
+           reported by handle_socket_message() in both cases. */
+#if defined(_WIN32)
+        if (ret != 0 && ret != -WSAEWOULDBLOCK)
+#else
+        if (ret != 0 && ret != -EINPROGRESS)
+#endif
+            return JS_ThrowTypeError(ctx, "connect failed (%d)", ret);
+    }
+    /* accept() is only called by handle_socket_message() once the socket
+       is ready */
+
+    sh = js_mallocz(ctx, sizeof(*sh));
+    if (!sh)
+        return JS_EXCEPTION;
+    sh->sockfd = sockfd;
+    sh->magic = magic;
+    sh->bufval = JS_UNDEFINED;
+    sh->resolve = JS_UNDEFINED;
+    sh->reject = JS_UNDEFINED;
+    return js_sock_add_pending(ctx, sh);
+}
+
+static JSValue js_os_recv_send(JSContext *ctx, JSValueConst this_val,
+                               int argc, JSValueConst *argv, int magic)
+{
+    JSOSSockHandler *sh;
+    int buf_idx, addr_len;
+    uint64_t length;
+
+    sh = js_mallocz(ctx, sizeof(*sh));
+    if (!sh)
+        return JS_EXCEPTION;
+    sh->magic = magic;
+    sh->bufval = JS_UNDEFINED;
+    sh->resolve = JS_UNDEFINED;
+    sh->reject = JS_UNDEFINED;
+    if (JS_ToInt32(ctx, &sh->sockfd, argv[0]))
+        goto fail;
+    buf_idx = 1; /* sendto(sockfd, addr, buffer, length) */
+    if (magic == MAGIC_SOCKET_SENDTO) {
+        buf_idx = 2;
+        addr_len = JS_ToSockaddrStruct(ctx, argv[1], &sh->sockaddr, sh->sockfd);
+        if (addr_len < 0)
+            goto fail;
+        sh->sockaddr_len = addr_len;
+    }
+    if (!JS_GetArrayBuffer(ctx, &sh->length, argv[buf_idx]))
+        goto fail;
+    if (argc > buf_idx + 1 && !JS_IsUndefined(argv[buf_idx + 1])) {
+        if (JS_ToIndex(ctx, &length, argv[buf_idx + 1]))
+            goto fail;
+        if (length > sh->length) {
+            JS_ThrowRangeError(ctx, "length exceeds the buffer size");
+            goto fail;
+        }
+        sh->length = length;
+    }
+    /* longer transfers complete partially, as with a short count */
+    if (sh->length > JS_SOCK_MAX_LEN)
+        sh->length = JS_SOCK_MAX_LEN;
+    sh->bufval = JS_DupValue(ctx, argv[buf_idx]);
+    return js_sock_add_pending(ctx, sh);
+ fail:
+    js_free(ctx, sh);
+    return JS_EXCEPTION;
+}
+
+static JSValue js_os_shutdown(JSContext *ctx, JSValueConst this_val,
+                              int argc, JSValueConst *argv)
+{
+    int sockfd, how, ret;
+
+    if (JS_ToInt32(ctx, &sockfd, argv[0]))
+        return JS_EXCEPTION;
+    if (JS_ToInt32(ctx, &how, argv[1]))
+        return JS_EXCEPTION;
+
+    ret = shutdown(sockfd, how);
+    return JS_NewInt32(ctx, js_get_sockerrno(ret));
+}
+
+static JSValue js_os_getsockname(JSContext *ctx, JSValueConst this_val,
+                                 int argc, JSValueConst *argv)
+{
+    struct sockaddr_storage sockaddr;
+    socklen_t addr_len = sizeof(sockaddr);
+    int sockfd, ret;
+
+    if (JS_ToInt32(ctx, &sockfd, argv[0]))
+        return JS_EXCEPTION;
+    memset(&sockaddr, 0, sizeof(sockaddr));
+    ret = js_get_sockerrno(getsockname(sockfd, (struct sockaddr *)&sockaddr, &addr_len));
+    if (ret < 0)
+        return JS_NewInt32(ctx, ret);
+    return JS_ToSockaddrObj(ctx, &sockaddr);
+}
+
 #ifdef USE_WORKER
 
 /* Worker */
@@ -4094,6 +5001,38 @@ static const JSCFunctionListEntry js_os_funcs[] = {
     JS_CFUNC_DEF("dup", 1, js_os_dup ),
     JS_CFUNC_DEF("dup2", 2, js_os_dup2 ),
 #endif
+    /* SOCKET I/O */
+    JS_CFUNC_DEF("socket", 2, js_os_socket ),
+    JS_CFUNC_MAGIC_DEF("getsockopt", 3, js_os_get_setsockopt, 0 ),
+    JS_CFUNC_MAGIC_DEF("setsockopt", 3, js_os_get_setsockopt, 1 ),
+    JS_CFUNC_DEF("getaddrinfo", 2, js_os_getaddrinfo ),
+    JS_CFUNC_DEF("bind", 2, js_os_bind ),
+    JS_CFUNC_DEF("listen", 1, js_os_listen ),
+    JS_CFUNC_MAGIC_DEF("accept", 1, js_os_connect_accept, MAGIC_SOCKET_ACCEPT ),
+    JS_CFUNC_MAGIC_DEF("connect", 2, js_os_connect_accept, MAGIC_SOCKET_CONNECT ),
+    JS_CFUNC_MAGIC_DEF("recv", 3, js_os_recv_send, MAGIC_SOCKET_RECV ),
+    JS_CFUNC_MAGIC_DEF("send", 3, js_os_recv_send, MAGIC_SOCKET_SEND ),
+    JS_CFUNC_MAGIC_DEF("recvfrom", 4, js_os_recv_send, MAGIC_SOCKET_RECVFROM ),
+    JS_CFUNC_MAGIC_DEF("sendto", 3, js_os_recv_send, MAGIC_SOCKET_SENDTO ),
+    JS_CFUNC_DEF("shutdown", 2, js_os_shutdown ),
+    JS_CFUNC_DEF("getsockname", 1, js_os_getsockname ),
+    OS_FLAG(AF_INET),
+    OS_FLAG(AF_INET6),
+    OS_FLAG(SOCK_STREAM),
+    OS_FLAG(SOCK_DGRAM),
+    OS_FLAG(SOCK_RAW),
+    OS_FLAG(SO_REUSEADDR),
+    OS_FLAG(SO_RCVBUF),
+    OS_FLAG(SO_ERROR),
+#if defined(_WIN32)
+    JS_PROP_INT32_DEF("SHUT_RD", SD_RECEIVE, JS_PROP_CONFIGURABLE),
+    JS_PROP_INT32_DEF("SHUT_WR", SD_SEND, JS_PROP_CONFIGURABLE),
+    JS_PROP_INT32_DEF("SHUT_RDWR", SD_BOTH, JS_PROP_CONFIGURABLE),
+#else
+    OS_FLAG(SHUT_RD),
+    OS_FLAG(SHUT_WR),
+    OS_FLAG(SHUT_RDWR),
+#endif
 };
 
 static int js_os_init(JSContext *ctx, JSModuleDef *m)
@@ -4236,11 +5175,20 @@ void js_std_init_handlers(JSRuntime *rt)
     }
     memset(ts, 0, sizeof(*ts));
     init_list_head(&ts->os_rw_handlers);
+    init_list_head(&ts->os_sock_handlers);
     init_list_head(&ts->os_signal_handlers);
     init_list_head(&ts->os_timers);
     init_list_head(&ts->port_list);
     init_list_head(&ts->rejected_promise_list);
     ts->next_timer_id = 1;
+
+#if defined(_WIN32)
+    {
+        WSADATA wsa_data;
+        /* the socket functions fail with WSANOTINITIALISED otherwise */
+        ts->wsa_started = (WSAStartup(MAKEWORD(2, 2), &wsa_data) == 0);
+    }
+#endif
 
     if (js_waker_init(&ts->atomics_async_waker)) {
         fprintf(stderr, "Could not create atomics_async_waker\n");
@@ -4273,6 +5221,16 @@ void js_std_free_handlers(JSRuntime *rt)
         JSOSRWHandler *rh = list_entry(el, JSOSRWHandler, link);
         free_rw_handler(rt, rh);
     }
+
+    list_for_each_safe(el, el1, &ts->os_sock_handlers) {
+        JSOSSockHandler *sh = list_entry(el, JSOSSockHandler, link);
+        free_sock_handler(rt, sh);
+    }
+#if defined(_WIN32)
+    free(ts->sockets);
+    if (ts->wsa_started)
+        WSACleanup();
+#endif
 
     list_for_each_safe(el, el1, &ts->os_signal_handlers) {
         JSOSSignalHandler *sh = list_entry(el, JSOSSignalHandler, link);
