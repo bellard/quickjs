@@ -1,7 +1,5 @@
 test262/test/annexB/language/function-code/block-decl-func-skip-arguments.js:56: Test262Error: Expected SameValue(«"object"», «"function"») to be true
 test262/test/built-ins/Array/prototype/sort/precise-length-1-no-access.js:15: Test262Error: index 0 must not be read or written Expected SameValue(«2», «0») to be true
-test262/test/built-ins/Temporal/ZonedDateTime/prototype/since/rounding-at-limits.js:20: Test262Error: rounding up to the maximum requires a following day outside the epoch nanoseconds range Expected a RangeError to be thrown but no exception was thrown at all
-test262/test/built-ins/Temporal/ZonedDateTime/prototype/until/rounding-at-limits.js:20: Test262Error: rounding up to the maximum requires a following day outside the epoch nanoseconds range Expected a RangeError to be thrown but no exception was thrown at all
 test262/test/intl402/Locale/prototype/getNumberingSystems/selected-outputs.js:13: Test262Error: 'ar' has numbering system 'arab'
 test262/test/intl402/NumberFormat/prototype/format/intl-mathematical-bounds.js:69: Test262Error: giant decimal string values round to infinity Expected SameValue(«"179,769,313,486,231,580,793,728,971,405,303,415,079,934,132,710,037,826,936,173"», «"∞"») to be true
 test262/test/intl402/PluralRules/prototype/select/bigint.js:44: TypeError: cannot convert bigint to number

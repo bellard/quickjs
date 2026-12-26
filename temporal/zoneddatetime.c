@@ -1435,12 +1435,14 @@ static JSValue js_zoneddatetime_difference(JSContext *ctx, JSValueConst this_val
                                             largestUnit, &d);
             }
         }
-        if (smallestUnit != TI_UNIT_NANOSECOND || roundingIncrement != 1) {
+        /* equal instants always give a zero duration without rounding */
+        if ((s->ts.secs != other_ts.secs || s->ts.nsecs != other_ts.nsecs) &&
+            (smallestUnit != TI_UNIT_NANOSECOND || roundingIncrement != 1)) {
             TIRoundingMode rm = is_until ? roundingMode : ti_negate_rounding_mode(roundingMode);
             if (ti_round_relative_duration_iso(ctx,
                                                 y1, m1, d1, h1, min1, sec1, ms1, us1, ns1,
                                                 &d, largestUnit, smallestUnit, roundingIncrement,
-                                                rm, TRUE, &d) < 0)
+                                                rm, s->timeZone, &d) < 0)
                 return JS_EXCEPTION;
         }
         if (s->calendar != CAL_ISO8601 && s->calendar != CAL_GREGORY &&

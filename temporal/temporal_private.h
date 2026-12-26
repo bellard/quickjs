@@ -382,7 +382,7 @@ int ti_round_relative_duration_iso(
     const JSDurationData *duration,
     TIUnit largestUnit, TIUnit smallestUnit,
     int64_t increment, TIRoundingMode roundingMode,
-    BOOL has_timeZone,
+    const char *timeZone,
     JSDurationData *out);
 
 void ti_balance_time_duration(JSDurationData *d, TIUnit largestUnit);

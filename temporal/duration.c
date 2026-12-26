@@ -2762,6 +2762,7 @@ static JSValue js_duration_round(JSContext *ctx, JSValueConst this_val,
     {
         int use_iso_rounding = 0;
         int has_timeZone = 0;
+        const char *tz_name = NULL;
         int has_calendar_units = duration_has_calendar_units(s) || s->days != 0;
         int is_calendar_unit = (largestUnit >= TI_UNIT_YEAR && largestUnit <= TI_UNIT_DAY);
         int rel_year = 0, rel_month = 0, rel_day = 0;
@@ -2820,6 +2821,7 @@ static JSValue js_duration_round(JSContext *ctx, JSValueConst this_val,
                         rel_ns = local_nsec % 1000;
                         use_iso_rounding = 1;
                         has_timeZone = 1;
+                        tz_name = zdt->timeZone;
                     }
                 }
             }
@@ -3117,7 +3119,7 @@ static JSValue js_duration_round(JSContext *ctx, JSValueConst this_val,
                                                     rel_hour, rel_minute, rel_second, rel_ms, rel_us, rel_ns,
                                                     &diff, largestUnit, unit,
                                                     roundingIncrement, mode,
-                                                    has_timeZone, &out) < 0) {
+                                                    tz_name, &out) < 0) {
                     JS_FreeValue(ctx, relativeTo_val);
                     return JS_EXCEPTION;
                 }

@@ -1230,7 +1230,7 @@ static JSValue plaindatetime_difference(JSContext *ctx, JSValueConst this_val,
         if (ti_round_relative_duration_iso(ctx,
                                             s->year, s->month, s->day, s->hour, s->minute, s->second, s->millisecond, s->microsecond, s->nanosecond,
                                             &diff, largestUnit, smallestUnit, roundingIncrement,
-                                            is_until ? roundingMode : ti_negate_rounding_mode(roundingMode), FALSE, &diff) < 0)
+                                            is_until ? roundingMode : ti_negate_rounding_mode(roundingMode), NULL, &diff) < 0)
             return JS_EXCEPTION;
     }
     ti_balance_time_duration(&diff, largestUnit);
