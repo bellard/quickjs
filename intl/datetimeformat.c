@@ -261,6 +261,7 @@ typedef struct {
     int formatMatcher;
     int required;
     int defaults;
+    JSValue bound_format;
 } JSDateTimeFormatData;
 
 static const char *en_tz_utc_long = "Coordinated Universal Time";
@@ -2173,13 +2174,23 @@ static void js_datetimeformat_finalizer(JSRuntime *rt, JSValue val)
         js_free_rt(rt, s->locale);
         js_free_rt(rt, s->locale_canonical);
         js_free_rt(rt, s->timeZone);
+        JS_FreeValueRT(rt, s->bound_format);
         js_free_rt(rt, s);
     }
+}
+
+static void js_datetimeformat_mark(JSRuntime *rt, JSValueConst val,
+                                  JS_MarkFunc *mark_func)
+{
+    JSDateTimeFormatData *s = JS_GetOpaque(val, js_datetimeformat_class_id);
+    if (s)
+        JS_MarkValue(rt, s->bound_format, mark_func);
 }
 
 static JSClassDef js_datetimeformat_class = {
     "DateTimeFormat",
     .finalizer = js_datetimeformat_finalizer,
+    .gc_mark = js_datetimeformat_mark,
 };
 
 /* UnwrapDateTimeFormat: handle fallback symbol for cross-realm objects */
@@ -2243,6 +2254,7 @@ static JSValue js_datetimeformat_constructor(JSContext *ctx,
     if (!s)
         return JS_EXCEPTION;
 
+    s->bound_format = JS_UNDEFINED;
     s->calendar = CAL_GREGORY;
     s->numberingSystem = NS_LATN;
     {
@@ -2973,9 +2985,18 @@ static JSValue js_datetimeformat_get_format(JSContext *ctx, JSValueConst this_va
         return JS_EXCEPTION;
     }
 
+    /* return the cached bound format function */
+    if (!JS_IsUndefined(s->bound_format)) {
+        JSValue cached = JS_DupValue(ctx, s->bound_format);
+        JS_FreeValue(ctx, unwrapped);
+        return cached;
+    }
+
     func_data[0] = unwrapped;
     JSValue ret = JS_NewCFunctionData(ctx, (JSCFunctionData *)js_datetimeformat_bound_format,
                                 1, 0, 1, func_data);
+    if (!JS_IsException(ret))
+        s->bound_format = JS_DupValue(ctx, ret);
     JS_FreeValue(ctx, unwrapped);
     return ret;
 }

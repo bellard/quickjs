@@ -44,6 +44,7 @@ typedef struct {
     char *collation;
     int hasNumeric;
     int hasCaseFirst;
+    JSValue bound_compare;
 } JSCollatorData;
 
 static void js_collator_finalizer(JSRuntime *rt, JSValue val)
@@ -53,8 +54,17 @@ static void js_collator_finalizer(JSRuntime *rt, JSValue val)
         js_free_rt(rt, s->locale);
         js_free_rt(rt, s->locale_canonical);
         js_free_rt(rt, s->collation);
+        JS_FreeValueRT(rt, s->bound_compare);
         js_free_rt(rt, s);
     }
+}
+
+static void js_collator_mark(JSRuntime *rt, JSValueConst val,
+                             JS_MarkFunc *mark_func)
+{
+    JSCollatorData *s = JS_GetOpaque(val, js_collator_class_id);
+    if (s)
+        JS_MarkValue(rt, s->bound_compare, mark_func);
 }
 
 static int locale_has_key(const char *locale, const char *key)
@@ -100,6 +110,7 @@ BOOL js_intl_collation_is_supported(const char *collation, const char *locale)
 static JSClassDef js_collator_class = {
     "Collator",
     .finalizer = js_collator_finalizer,
+    .gc_mark = js_collator_mark,
 };
 
 static int js_collator_get_locale(JSContext *ctx, JSCollatorData *s,
@@ -135,6 +146,7 @@ static JSValue js_collator_constructor(JSContext *ctx,
     if (!s)
         return JS_EXCEPTION;
 
+    s->bound_compare = JS_UNDEFINED;
     s->locale = js_strdup(ctx, "en-US");
     s->usage = COLLATOR_USAGE_SORT;
     s->sensitivity = COLLATOR_SENSITIVITY_VARIANT;
@@ -750,12 +762,20 @@ static JSValue js_collator_bound_compare(JSContext *ctx, JSValueConst this_val,
 static JSValue js_collator_get_compare(JSContext *ctx, JSValueConst this_val)
 {
     JSCollatorData *s = JS_GetOpaque2(ctx, this_val, js_collator_class_id);
+    JSValueConst data[1] = { this_val };
+    JSValue ret;
     if (!s)
         return JS_EXCEPTION;
 
-    JSValueConst data[1] = { this_val };
-    return JS_NewCFunctionData(ctx, js_collator_bound_compare,
-                               2, 0, 1, data);
+    /* return the cached bound compare function */
+    if (!JS_IsUndefined(s->bound_compare))
+        return JS_DupValue(ctx, s->bound_compare);
+
+    ret = JS_NewCFunctionData(ctx, js_collator_bound_compare,
+                              2, 0, 1, data);
+    if (!JS_IsException(ret))
+        s->bound_compare = JS_DupValue(ctx, ret);
+    return ret;
 }
 
 static JSValue js_collator_resolvedOptions(JSContext *ctx, JSValueConst this_val,
