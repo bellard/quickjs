@@ -2151,11 +2151,46 @@ static JSValue js_locale_getHourCycles(JSContext *ctx, JSValueConst this_val,
     return locale_new_string_array(ctx, items, n);
 }
 
+/* NumberingSystemsOfLocale data lookup: RFC 4647 lookup of the locale in
+   the NumberFormat locale data, then the numbering system list of the
+   matched locale. Default to "latn". */
+static const char *locale_find_nu(const char *locale)
+{
+    char prefix[64];
+    const IntlPrefData *entry;
+    char *p;
+    int i, pos;
+
+    pstrcpy(prefix, sizeof(prefix), locale);
+    for (;;) {
+        for (i = 0; i < locale_data_count; i++) {
+            if (!strcmp(locale_data_table[i].locale, prefix))
+                break;
+        }
+        if (i < locale_data_count) {
+            entry = locale_find_pref(nu_pref_tab, nu_pref_count, prefix);
+            return entry ? entry->value : "latn";
+        }
+        /* remove one subtag, removing the single letter subtags
+           (extension sequences) with the following subtag */
+        p = strrchr(prefix, '-');
+        if (!p)
+            break;
+        pos = p - prefix;
+        while (pos >= 2 && prefix[pos - 2] == '-')
+            pos -= 2;
+        prefix[pos] = '\0';
+    }
+    return "latn";
+}
+
 static JSValue js_locale_getNumberingSystems(JSContext *ctx, JSValueConst this_val,
                                              int argc, JSValueConst *argv)
 {
     JSLocaleData *s = JS_GetOpaque2(ctx, this_val, js_locale_class_id);
-    const char *items[1];
+    const char *items[8], *list;
+    char buf[64], *parts[8];
+    int i, n;
 
     if (!s)
         return JS_EXCEPTION;
@@ -2163,11 +2198,13 @@ static JSValue js_locale_getNumberingSystems(JSContext *ctx, JSValueConst this_v
         items[0] = s->numberingSystem;
         return locale_new_string_array(ctx, items, 1);
     }
-    /* The first numbering system ([[nu]][0]) of the matched NumberFormat
-       locale data, or "latn" if there is no match. Our number formatter uses
-       "latn" as the default numbering system of every locale. */
-    items[0] = "latn";
-    return locale_new_string_array(ctx, items, 1);
+    /* the supported numbering systems of the locale, most preferred first */
+    list = locale_find_nu(s->locale);
+    pstrcpy(buf, sizeof(buf), list);
+    n = locale_split_list(buf, parts, 8);
+    for (i = 0; i < n; i++)
+        items[i] = parts[i];
+    return locale_new_string_array(ctx, items, n);
 }
 
 static JSValue js_locale_getWeekInfo(JSContext *ctx, JSValueConst this_val,

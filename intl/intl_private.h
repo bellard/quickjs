@@ -360,6 +360,8 @@ typedef struct {
 
 extern const IntlWeekData week_data_tab[];
 extern const int week_data_count;
+extern const IntlPrefData nu_pref_tab[];
+extern const int nu_pref_count;
 
 typedef struct {
     const char *script;

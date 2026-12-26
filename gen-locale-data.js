@@ -240,6 +240,16 @@ function readLocaleData(locale) {
     const nuList = [defaultNS];
     if (otherNS.native && otherNS.native !== defaultNS && !nuList.includes(otherNS.native))
         nuList.push(otherNS.native);
+
+    /* supported numbering systems, most preferred first */
+    const nsPreferred = { native: 0, traditional: 1, finance: 2 };
+    const supportedNS = [defaultNS];
+    for (const key of Object.keys(otherNS).sort((a, b) =>
+             (nsPreferred[a] ?? 9) - (nsPreferred[b] ?? 9) || (a < b ? -1 : 1))) {
+        const ns = otherNS[key];
+        if (ns && !supportedNS.includes(ns))
+            supportedNS.push(ns);
+    }
     
     const symbols = {};
     for (const ns of nuList) {
@@ -351,6 +361,7 @@ function readLocaleData(locale) {
         locale,
         defaultNS,
         nuList,
+        supportedNS,
         symbols,
         patterns,
         groupSizes,
@@ -1005,6 +1016,22 @@ for (const region of weekRegionKeys) {
 }
 out += `};\n`;
 out += `const int week_data_count = sizeof(week_data_tab) / sizeof(week_data_tab[0]);\n`;
+
+/* --- Numbering systems (per locale) --- */
+const nuEntries = [];
+for (const l of locales) {
+    const list = l.supportedNS.join(' ');
+    if (list !== 'latn')
+        nuEntries.push([l.locale, list]);
+}
+nuEntries.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+out += `\n/* Numbering systems: locale -> supported numbering systems, most preferred first */\n`;
+out += `const IntlPrefData nu_pref_tab[] = {\n`;
+for (const [k, v] of nuEntries) {
+    out += `    { "${escapeCString(k)}", "${escapeCString(v)}" },\n`;
+}
+out += `};\n`;
+out += `const int nu_pref_count = sizeof(nu_pref_tab) / sizeof(nu_pref_tab[0]);\n`;
 
 /* --- Script direction (UTS 35 Part 1, Script Metadata) --- */
 const scriptMetadata = readSupplementalJSON('scriptMetadata.json')['scriptMetadata'];
