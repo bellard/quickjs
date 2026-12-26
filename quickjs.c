@@ -14471,8 +14471,14 @@ static void js_print_regexp(JSPrintValueState *s, JSObject *p1)
             c2 = -1;
             switch (c = string_get(p, i++)) {
             case '\\':
-                if (i < n)
-                    c2 = string_get(p, i++);
+                if (i < n) {
+                    c2 = string_get(p, i);
+                    if (c2 == '\n' || c2 == '\r' || c2 == 0x2028 || c2 == 0x2029) {
+                        /* ignore the preceeding '\' */
+                        continue;
+                    }
+                    i++;
+                }
                 break;
             case ']':
                 bra = 0;
@@ -14498,6 +14504,11 @@ static void js_print_regexp(JSPrintValueState *s, JSObject *p1)
                     c2 = '/';
                 }
                 break;
+            default:
+                if (c == 0x2028 || c == 0x2029) {
+                    js_printf(s, "\\u%04x", c);
+                    continue;
+                }
             }
             js_putc(s, c);
             if (c2 >= 0)
@@ -51253,8 +51264,14 @@ static JSValue js_regexp_get_source(JSContext *ctx, JSValueConst this_val)
         c2 = -1;
         switch (c = string_get(p, i++)) {
         case '\\':
-            if (i < n)
-                c2 = string_get(p, i++);
+            if (i < n) {
+                c2 = string_get(p, i);
+                if (c2 == '\n' || c2 == '\r' || c2 == 0x2028 || c2 == 0x2029) {
+                    /* ignore the preceeding '\' */
+                    continue;
+                }
+                i++;
+            }
             break;
         case ']':
             bra = 0;
@@ -51280,6 +51297,13 @@ static JSValue js_regexp_get_source(JSContext *ctx, JSValueConst this_val)
                 c2 = '/';
             }
             break;
+        default:
+            if (c == 0x2028 || c == 0x2029) {
+                char buf[16];
+                snprintf(buf, sizeof(buf), "\\u%04x", c);
+                string_buffer_puts8(b, buf);
+                continue;
+            }
         }
         string_buffer_putc16(b, c);
         if (c2 >= 0)

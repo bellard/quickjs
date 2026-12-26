@@ -364,8 +364,9 @@ function test_print_value()
     v.add(2);
     assert(std.__sprintObject(v), 'Set(2) { "x", 2 }');
 
-    v = /abc[0-9]/;
-    assert(std.__sprintObject(v), '/abc[0-9]/');
+    assert(std.__sprintObject(/abc[0-9]/), '/abc[0-9]/');
+    assert(std.__sprintObject(RegExp("\\\n")), '/\\n/');
+    assert(std.__sprintObject(RegExp("\u2028")), '/\\u2028/');
 }
 
 
