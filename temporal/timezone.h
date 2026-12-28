@@ -27,13 +27,12 @@ extern const TZAlias ti_tz_aliases[];
 extern const int ti_tz_alias_count;
 extern const char * const ti_tz_names[];
 extern const int ti_tz_name_count;
-
-typedef struct {
-    const char *region;
-    const char *zones; /* zone names, zero separated, sorted */
-} TiTzRegion;
-extern const TiTzRegion ti_tz_region_tab[];
-extern const int ti_tz_region_count;
+/* primary identifier of each entry of ti_tz_names[], as an index into
+   ti_tz_names[] */
+extern const uint16_t ti_tz_primary[];
+/* region (two letter ISO 3166 country code) of each entry of
+   ti_tz_names[], packed as two characters in 16 bits, 0 if none */
+extern const uint16_t ti_tz_regions[];
 
 /* Lookup functions */
 int ti_tz_find_id(const char *name);
@@ -44,9 +43,17 @@ int64_t ti_tz_next_transition_at(int tz_id, int64_t epoch_sec, int epoch_nsec);
 int64_t ti_tz_prev_transition_at(int tz_id, int64_t epoch_sec, int epoch_nsec);
 
 
-/* Timezone alias canonicalization and equality */
-const char *ti_canonicalize_timezone_alias(const char *tz);
-int ti_timezones_are_equal(const char *tz1, const char *tz2);
+/* GetAvailableNamedTimeZoneIdentifier(): ti_tz_get_identifier() returns the
+   [[Identifier]] field of the record matching its argument
+   ASCII-case-insensitively, ti_tz_get_primary() the [[PrimaryIdentifier]]
+   field.  Both return NULL when the argument is not an available named
+   time zone identifier.  The results point to static data. */
+const char *ti_tz_get_identifier(const char *name);
+const char *ti_tz_get_primary(const char *name);
+
+/* TimeZoneEquals: return TRUE when both arguments represent the same time
+   zone. */
+BOOL ti_timezones_are_equal(const char *tz1, const char *tz2);
 
 /* Return TRUE if the named time zone identifier is available, i.e. it is a
    primary or non-primary (alias) identifier known to the database. */

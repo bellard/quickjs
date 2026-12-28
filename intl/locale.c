@@ -1989,37 +1989,28 @@ static JSValue js_locale_getCalendars(JSContext *ctx, JSValueConst this_val,
 static JSValue locale_region_time_zones(JSContext *ctx, const char *region)
 {
     JSValue arr;
-    const char *p;
-    int lo = 0, hi = ti_tz_region_count - 1, idx = -1, n = 0;
+    uint16_t r;
+    int i, n = 0;
 
-    while (lo <= hi) {
-        int mid = lo + (hi - lo) / 2;
-        int c = strcmp(ti_tz_region_tab[mid].region, region);
-        if (c == 0) {
-            idx = mid;
-            break;
-        }
-        if (c < 0)
-            lo = mid + 1;
-        else
-            hi = mid - 1;
-    }
+    /* the region is a two letter country code */
+    r = 0;
+    if (region[0] && region[1] && !region[2])
+        r = ((uint16_t)(unsigned char)region[0] << 8) | (unsigned char)region[1];
     arr = JS_NewArray(ctx);
     if (JS_IsException(arr))
         return arr;
-    if (idx >= 0) {
-        for (p = ti_tz_region_tab[idx].zones; *p; ) {
-            const char *end = p + strlen(p);
+    /* scan the names: speed does not matter here */
+    if (r != 0) {
+        for (i = 0; i < ti_tz_name_count; i++) {
+            if (ti_tz_regions[i] != r)
+                continue;
             if (JS_DefinePropertyValueUint32(ctx, arr, (uint32_t)n,
-                                             JS_NewStringLen(ctx, p, end - p),
+                                             JS_NewString(ctx, ti_tz_names[i]),
                                              JS_PROP_C_W_E) < 0) {
                 JS_FreeValue(ctx, arr);
                 return JS_EXCEPTION;
             }
             n++;
-            if (!*end)
-                break;
-            p = end + 1;
         }
     }
     return arr;

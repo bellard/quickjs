@@ -1612,10 +1612,16 @@ static JSValue js_intl_supportedValuesOf(JSContext *ctx, JSValueConst this_val,
                                          JS_PROP_C_W_E);
         }
     } else if (!strcmp(key, "timeZone")) {
-        int i;
+        int i, n = 0;
         for (i = 0; i < ti_tz_zone_count; i++) {
-            JS_DefinePropertyValueUint32(ctx, result, (uint32_t)i,
-                                         JS_NewString(ctx, ti_tz_zone_data[i].canonical_name),
+            const char *name = ti_tz_zone_data[i].canonical_name;
+            const char *primary = ti_tz_get_primary(name);
+            /* AvailablePrimaryTimeZoneIdentifiers: only the identifiers
+               that are their own primary identifier */
+            if (!primary || strcmp(name, primary) != 0)
+                continue;
+            JS_DefinePropertyValueUint32(ctx, result, (uint32_t)n++,
+                                         JS_NewString(ctx, name),
                                          JS_PROP_C_W_E);
         }
     } else if (!strcmp(key, "unit")) {

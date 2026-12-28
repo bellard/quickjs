@@ -36,6 +36,16 @@ static const JSClassDef js_zoneddatetime_class = {
     .finalizer = js_zoneddatetime_finalizer,
 };
 
+/* Store the case-normalized available identifier ([[Identifier]] of
+   GetAvailableNamedTimeZoneIdentifier) of a named time zone.  Offset
+   identifiers are not available named identifiers and are stored as
+   they are. */
+static void zdt_store_time_zone(char *dst, size_t size, const char *timeZone)
+{
+    const char *id = ti_tz_get_identifier(timeZone);
+    pstrcpy(dst, (int)size, id ? id : timeZone);
+}
+
 static JSValue js_create_zoneddatetime2(JSContext *ctx, JSValueConst new_target, const JSTimeSpec *ts,
                                         const char *timeZone, CalendarType calendar)
 {
@@ -47,7 +57,7 @@ static JSValue js_create_zoneddatetime2(JSContext *ctx, JSValueConst new_target,
     if (!s)
         return JS_EXCEPTION;
     s->ts = *ts;
-    pstrcpy(s->timeZone, sizeof(s->timeZone), timeZone);
+    zdt_store_time_zone(s->timeZone, sizeof(s->timeZone), timeZone);
     s->calendar = calendar;
     obj = JS_CreateFromConstructor(ctx, new_target, js_zoneddatetime_class_id);
     if (JS_IsException(obj)) {
@@ -1710,11 +1720,11 @@ static JSValue js_zoneddatetime_withTimeZone(JSContext *ctx, JSValueConst this_v
                 ti_format_canonical_timezone(offset_ns, is_utc, t->timeZone, sizeof(t->timeZone));
             }
         }
-        /* Canonicalize UTC */
-        if (t->timeZone[0] == 'u' || t->timeZone[0] == 'U') {
-            if ((t->timeZone[1] == 't' || t->timeZone[1] == 'T') &&
-                (t->timeZone[2] == 'c' || t->timeZone[2] == 'C') && t->timeZone[3] == '\0')
-                pstrcpy(t->timeZone, sizeof(t->timeZone), "UTC");
+        /* Store the case-normalized [[Identifier]] */
+        {
+            const char *id = ti_tz_get_identifier(t->timeZone);
+            if (id)
+                pstrcpy(t->timeZone, sizeof(t->timeZone), id);
         }
     }
     JS_FreeCString(ctx, str);
@@ -2461,8 +2471,8 @@ static JSValue js_zoneddatetime_toLocaleString(JSContext *ctx, JSValueConst this
     }
 
     if (JS_IsObject(new_argv[1])) {
-        const char *canon_tz = ti_canonicalize_timezone_alias(s->timeZone);
-        JSValue tz_val = JS_NewString(ctx, canon_tz);
+        const char *tz_id = ti_tz_get_identifier(s->timeZone);
+        JSValue tz_val = JS_NewString(ctx, tz_id ? tz_id : s->timeZone);
         int has_date, has_time;
         if (JS_IsException(tz_val)) {
             JS_FreeValue(ctx, new_argv[0]);
@@ -2921,9 +2931,10 @@ JSValue js_zoneddatetime_from(JSContext *ctx, JSValueConst this_val,
                             int64_t offset_ns = 0;
                             int ret = ti_parse_temporal_timezone_string(tz, &offset_ns);
                             if (ret == 0) {
-                                if (ti_tz_find_id(tz) >= 0) {
-                                    /* Known IANA timezone name - preserve it */
-                                    pstrcpy(timeZone, sizeof(timeZone), tz);
+                                if (ti_tz_can_be_named(tz)) {
+                                    /* Available named time zone identifier:
+                                       keep the identifier itself */
+                                    zdt_store_time_zone(timeZone, sizeof(timeZone), tz);
                                 } else {
                                     ti_format_canonical_timezone(offset_ns, is_utc, timeZone, sizeof(timeZone));
                                 }

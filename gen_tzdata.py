@@ -20,6 +20,7 @@ NEEDED_ZONES = {
     "Europe/London",
     "Europe/Paris",
     "Europe/Vienna",
+    "Europe/Brussels",
     "Europe/Moscow",
     "Asia/Kolkata",
     "Asia/Riyadh",
@@ -313,6 +314,74 @@ def collect_region_zones():
     return regions
 
 
+def collect_zone_tab_names():
+    """Names listed in the "TZ" column of zone.tab."""
+    names = set()
+    with open('/usr/share/zoneinfo/zone.tab', encoding='utf-8') as fp:
+        for line in fp:
+            line = line.rstrip('\n')
+            if not line or line.startswith('#'):
+                continue
+            fields = line.split('\t')
+            if len(fields) < 3:
+                continue
+            names.add(fields[2])
+    return names
+
+
+def collect_primary_identifiers(zone_names, canonical_zones):
+    """Return the primary identifier ([[PrimaryIdentifier]]) of every
+    available named time zone identifier.
+
+    Identifiers installed as links to a zone share the zone's file, so
+    grouping the installed files by inode gives the "resolves to"
+    relation.  Each group gets a single primary identifier, and the
+    ECMA-402 special case mapping the UTC group to "UTC" is applied.
+    """
+    groups = {}
+    for name in zone_names:
+        key = name
+        try:
+            st = os.stat(os.path.join(ZONEINFO_DIR, name))
+            key = (st.st_dev, st.st_ino)
+        except OSError:
+            pass
+        groups.setdefault(key, []).append(name)
+
+    zone_tab = collect_zone_tab_names()
+    alias_targets = set(HARDCODED_ALIASES.values())
+    utc_group_names = {"UTC", "Etc/UTC", "Etc/GMT", "GMT"}
+    primary = {}
+    for members in groups.values():
+        members = sorted(members)
+        if len(members) == 1:
+            primary[members[0]] = members[0]
+            continue
+        if any(m in utc_group_names for m in members):
+            p = "UTC"
+        else:
+            # Identifiers sharing a file are not necessarily links: identical
+            # zones are installed as links to each other too.  Prefer the
+            # members that really are zones of the database.
+            cands = [m for m in members if m in canonical_zones] or members
+            in_tab = [m for m in cands if m in zone_tab]
+            targets = [m for m in cands if m in alias_targets]
+            etc = [m for m in cands if m.startswith("Etc/")]
+            if len(in_tab) == 1:
+                p = in_tab[0]
+            elif targets:
+                p = sorted(targets)[0]
+            elif in_tab:
+                p = sorted(in_tab)[0]
+            elif etc:
+                p = sorted(etc)[0]
+            else:
+                p = sorted(cands)[0]
+        for m in members:
+            primary[m] = p
+    return primary
+
+
 def collect_all_zones():
     """Return set of canonical zones plus aliases."""
     zones = set(NEEDED_ZONES)
@@ -424,15 +493,35 @@ def main():
         f.write('};\n')
         f.write('const int ti_tz_name_count = countof(ti_tz_names);\n\n')
 
-        # Zones commonly used in each region (Intl.Locale.prototype.getTimeZones)
+        # Primary identifier of each available named time zone identifier,
+        # stored as an index into ti_tz_names[] to save memory
+        primary = collect_primary_identifiers(zone_names, set(canonical_list))
+        name_idx = {name: i for i, name in enumerate(zone_names)}
+        assert len(zone_names) <= 0xffff
+        f.write('/* Primary identifier ([[PrimaryIdentifier]]) of each entry of\n'
+                '   ti_tz_names[], as an index into ti_tz_names[] */\n')
+        f.write('const uint16_t ti_tz_primary[] = {\n')
+        for name in zone_names:
+            p = primary[name]
+            f.write(f'    {name_idx[p]}, /* {name} -> {p} */\n')
+        f.write('};\n\n')
+
+        # Zones commonly used in each region (Intl.Locale.prototype.getTimeZones),
+        # stored as the region of each name of ti_tz_names[] to save memory
         region_zones = collect_region_zones()
-        f.write('/* Zone identifiers commonly used in each region, sorted and zero separated */\n')
-        f.write('const TiTzRegion ti_tz_region_tab[] = {\n')
-        for region in sorted(region_zones):
-            zones = '\\000'.join(region_zones[region])
-            f.write(f'    {{ "{region}", "{zones}" }},\n')
+        region_of_name = {}
+        for region, zones in region_zones.items():
+            for z in zones:
+                region_of_name.setdefault(z, region)
+        f.write('/* Region (two letter ISO 3166 country code) of each entry of\n'
+                '   ti_tz_names[], packed as two characters in 16 bits, 0 if none */\n')
+        f.write('const uint16_t ti_tz_regions[] = {\n')
+        for name in zone_names:
+            region = region_of_name.get(name)
+            v = ((ord(region[0]) << 8) | ord(region[1])) if region else 0
+            comment = f'{name} = {region}' if region else name
+            f.write(f'    0x{v:04x}, /* {comment} */\n')
         f.write('};\n')
-        f.write('const int ti_tz_region_count = countof(ti_tz_region_tab);\n')
 
     print(f"Generated {out_path}: {len(canonical_list)} canonical zones, {len(alias_list)} aliases, {len(zone_names)} zone names, {len(region_zones)} regions", file=sys.stderr)
 
