@@ -476,6 +476,39 @@ function test_spread()
     assert(JSON.stringify({ ..."ab" }), '{"0":"a","1":"b"}');
 }
 
+function test_copy_data_properties()
+{
+    var copy, source, target;
+
+    for (copy of [o => ({ ...o }),
+                  o => { var { ...r } = o; return r; },
+                  o => Object.assign({}, o)]) {
+        source = { get x() { delete this.y; return 1; }, y: 2 };
+        target = copy(source);
+        assert(Object.getOwnPropertyNames(target).toString(), "x");
+        assert(target.x, 1);
+
+        source = {
+            get x() {
+                Object.defineProperty(this, "y", { enumerable: false });
+                Object.defineProperty(this, "z", { enumerable: true });
+                return 1;
+            },
+            y: 2
+        };
+        Object.defineProperty(source, "z", { value: 3, configurable: true });
+        target = copy(source);
+        assert(Object.getOwnPropertyNames(target).toString(), "x,z");
+        assert(target.x, 1);
+        assert(target.z, 3);
+    }
+
+    source = { x: 1, y: 2 };
+    target = { set x(v) { delete source.y; } };
+    Object.assign(target, source);
+    assert(Object.getOwnPropertyNames(target).toString(), "x");
+}
+
 function test_function_length()
 {
     assert( ((a, b = 1, c) => {}).length, 1);
@@ -1050,6 +1083,7 @@ test_labels();
 test_labels2();
 test_destructuring();
 test_spread();
+test_copy_data_properties();
 test_function_length();
 test_argument_scope();
 test_function_expr_name();
