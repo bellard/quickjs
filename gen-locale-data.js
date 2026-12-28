@@ -664,31 +664,57 @@ for (const loc of locales) {
 }
 out += `};\n\n`;
 
-// CompactDecimalPattern arrays
+// Compact decimal patterns: all the patterns are stored in a single
+// CompactDecimalPattern table where the strings are 16 bit offsets in
+// compact_str_tab[]. Offset 0 means no pattern.
+const compactStrMap = new Map();
+const compactStrList = [];
+let compactStrSize = 1; /* offset 0 is reserved for "no pattern" */
+
+function compactStrOff(s) {
+    if (!s) return 0;
+    if (!compactStrMap.has(s)) {
+        compactStrMap.set(s, compactStrSize);
+        compactStrList.push(s);
+        compactStrSize += Buffer.byteLength(s, 'utf8') + 1;
+    }
+    return compactStrMap.get(s);
+}
+
 const compactArrays = new Map();
-let compactArrayCount = 0;
+const compactArrayKeys = [];
 for (const loc of locales) {
-    const entries = loc.compactPatterns.map(p => [p.scale, p.short, p.long]);
-    const key = JSON.stringify(entries);
+    const key = JSON.stringify(loc.compactPatterns.map(p => [p.scale, p.short, p.long]));
     if (!compactArrays.has(key)) {
-        compactArrays.set(key, compactArrayCount++);
+        compactArrays.set(key, compactArrayKeys.length);
+        compactArrayKeys.push(key);
     }
     loc._compactArrayId = compactArrays.get(key);
     loc._numCompact = loc.compactPatterns.length;
 }
 
-for (let i = 0; i < compactArrayCount; i++) {
-    const entries = Array.from(compactArrays.entries()).find(([k, v]) => v === i)[0];
-    const arr = JSON.parse(entries);
-    if (arr.length === 0) continue;
-    out += `static const CompactDecimalPattern locale_compact_arr_${i}[] = {\n`;
-    for (const [scale, shortPat, longPat] of arr) {
-        const s = shortPat ? `"${escapeCString(shortPat)}"` : 'NULL';
-        const l = longPat ? `"${escapeCString(longPat)}"` : 'NULL';
-        out += `    { ${scale}, ${s}, ${l} },\n`;
-    }
-    out += `};\n\n`;
+/* start offset of each distinct pattern array in compact_tab */
+const compactStart = [];
+let compactCount = 0;
+for (const key of compactArrayKeys) {
+    compactStart.push(compactCount);
+    compactCount += JSON.parse(key).length;
 }
+
+out += `const CompactDecimalPattern compact_tab[] = {\n`;
+for (const key of compactArrayKeys) {
+    for (const [scale, shortPat, longPat] of JSON.parse(key)) {
+        out += `    { ${scale}, ${compactStrOff(shortPat)}, ${compactStrOff(longPat)} },\n`;
+    }
+}
+out += `};\n\n`;
+
+out += `const char compact_str_tab[] =`;
+out += `\n    "\\000"`;
+for (const s of compactStrList) {
+    out += `\n    "${escapeCString(s)}\\000"`;
+}
+out += `;\n\n`;
 
 // Deduplicated symbol tables
 function emitTable(name, tab) {
@@ -755,11 +781,7 @@ for (const loc of locales) {
     const sym = loc.symbols[loc.defaultNS];
     out += `    {\n`;
     out += `        "${escapeCString(loc.locale)}",\n`;
-    if (loc._numCompact > 0) {
-        out += `        locale_compact_arr_${loc._compactArrayId},\n`;
-    } else {
-        out += `        NULL,\n`;
-    }
+    out += `        ${loc._numCompact > 0 ? compactStart[loc._compactArrayId] : 0},\n`;
     out += `        ${inlineSymbols(sym)},\n`;
     out += `        ${inlinePatterns(loc.patterns)},\n`;
     const d = loc.dateData;
@@ -945,14 +967,44 @@ function readSupplementalJSON(rel) {
 /* --- Likely subtags --- */
 const likelySubtags = readSupplementalJSON('supplemental/likelySubtags.json')['supplemental']['likelySubtags'];
 const likelySubtagKeys = Object.keys(likelySubtags).sort();
-out += `\n/* Add Likely Subtags data (UTS 35). Each entry is "key\\000value" where the\n`
-     + `   key is language[-script][-region] and the value is language-script-region. */\n`;
-out += `const char *const likely_subtags_tab[] = {\n`;
-for (const k of likelySubtagKeys) {
-    out += `    "${escapeCString(k)}\\000${escapeCString(likelySubtags[k])}",\n`;
+
+/* The scripts and the regions of the values are stored in shared indexes
+   so that the data tables can reference them with a single byte. */
+const scriptCodes = [...new Set(likelySubtagKeys.map(k => likelySubtags[k].split('-')[1]))].sort();
+const regionCodes = [...new Set(likelySubtagKeys.map(k => likelySubtags[k].split('-')[2]))].sort();
+const scriptIndex = new Map(scriptCodes.map((s, i) => [s, i]));
+const regionIndex = new Map(regionCodes.map((r, i) => [r, i]));
+const octal = n => '\\' + n.toString(8).padStart(3, '0');
+
+out += `\n/* ISO 15924 script codes indexed by the script indexes of the data\n   tables below */\n`;
+out += `const char *const intl_script_codes[] = {\n`;
+for (const s of scriptCodes) {
+    out += `    "${escapeCString(s)}",\n`;
 }
 out += `};\n`;
-out += `const int likely_subtags_count = sizeof(likely_subtags_tab) / sizeof(likely_subtags_tab[0]);\n`;
+out += `const int intl_script_codes_count = sizeof(intl_script_codes) / sizeof(intl_script_codes[0]);\n`;
+out += `\n/* region subtags indexed by the region indexes of the data tables\n   below */\n`;
+out += `const char *const intl_region_codes[] = {\n`;
+for (const r of regionCodes) {
+    out += `    "${escapeCString(r)}",\n`;
+}
+out += `};\n`;
+out += `const int intl_region_codes_count = sizeof(intl_region_codes) / sizeof(intl_region_codes[0]);\n`;
+out += `\n/* Add Likely Subtags data (UTS 35). Each entry is\n`
+     + `   "key\\000language\\000SR" where the key is language[-script][-region],\n`
+     + `   S and R are the one byte indexes of the script and of the region of\n`
+     + `   the value "language-script-region" and language is empty when it is\n`
+     + `   the language subtag of the key. */\n`;
+out += `const char likely_subtags_tab[] =\n`;
+for (let i = 0; i < likelySubtagKeys.length; i++) {
+    const k = likelySubtagKeys[i];
+    const [vlang, vscript, vregion] = likelySubtags[k].split('-');
+    const lang = vlang === k.split('-')[0] ? '' : vlang;
+    const entry = `${escapeCString(k)}\\000${escapeCString(lang)}\\000`
+                + `${octal(scriptIndex.get(vscript))}${octal(regionIndex.get(vregion))}`;
+    out += `    "${entry}"${i + 1 < likelySubtagKeys.length ? '' : ';'}\n`;
+}
+out += `const int likely_subtags_count = ${likelySubtagKeys.length};\n`;
 
 /* --- Calendar preference data (UTS 35 Part 4, Calendar Preference Data) --- */
 const calendarPreference = readSupplementalJSON('supplemental/calendarPreferenceData.json')['supplemental']['calendarPreferenceData'];

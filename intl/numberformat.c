@@ -2601,17 +2601,13 @@ static JSValue intl_mv_format_compact(JSContext *ctx, IntlMV *mv, JSNumberFormat
     DynBuf db;
 
     for (i = ldata->numCompactPatterns - 1; i >= 0; i--) {
-        const CompactDecimalPattern *p = &ldata->compactPatterns[i];
-        int use = 0;
-        if (s->compactDisplay == NF_COMPACT_LONG) {
-            if (p->longPattern) use = 1;
-        } else {
-            if (p->shortPattern) use = 1;
-        }
-        if (use && intl_mv_is_at_least_scale(mv, p->scale_exp)) {
+        const CompactDecimalPattern *p = &compact_tab[ldata->compact_idx + i];
+        const char *pat = compact_str(s->compactDisplay == NF_COMPACT_LONG ?
+                                     p->longPattern : p->shortPattern);
+        if (pat && intl_mv_is_at_least_scale(mv, p->scale_exp)) {
             cp = p;
             scale_exp = p->scale_exp;
-            pat_str = (s->compactDisplay == NF_COMPACT_LONG) ? p->longPattern : p->shortPattern;
+            pat_str = pat;
             break;
         }
     }

@@ -259,14 +259,14 @@ typedef struct {
 } NumberPatterns;
 
 typedef struct {
-    int scale_exp; /* e.g. 3 for 10^3, 6 for 10^6, 4 for 10^4 */
-    const char *shortPattern;
-    const char *longPattern;
+    uint16_t scale_exp;    /* e.g. 3 for 10^3, 6 for 10^6, 4 for 10^4 */
+    uint16_t shortPattern; /* offset in compact_str_tab, 0 if none */
+    uint16_t longPattern;  /* offset in compact_str_tab, 0 if none */
 } CompactDecimalPattern;
 
 typedef struct {
     const char *locale;
-    const CompactDecimalPattern *compactPatterns;
+    uint16_t compact_idx; /* first pattern in compact_tab */
     NumberSymbols symbols;
     NumberPatterns patterns;
     uint16_t month_long_idx;
@@ -300,6 +300,8 @@ typedef struct {
 
 extern const LocaleData locale_data_table[];
 extern const int locale_data_count;
+extern const CompactDecimalPattern compact_tab[];
+extern const char compact_str_tab[];
 extern const char *currency_code_tab[];
 extern const char *currency_sym_tab[];
 extern const uint8_t locale_currency_data[];
@@ -353,6 +355,12 @@ static inline const char *strpool_get(const char *pool, int n) {
     return p;
 }
 
+/* get a compact pattern string from its offset in compact_str_tab,
+   NULL if the offset is 0 */
+static inline const char *compact_str(uint16_t off) {
+    return off ? compact_str_tab + off : NULL;
+}
+
 #define LD_MONTH_LONG(ld, i) strpool_get(month_long_tab[(ld)->month_long_idx], (i))
 #define LD_MONTH_SHORT(ld, i) strpool_get(month_short_tab[(ld)->month_short_idx], (i))
 #define LD_MONTH_NARROW(ld, i) strpool_get(month_narrow_tab[(ld)->month_narrow_idx], (i))
@@ -373,7 +381,11 @@ typedef struct {
     const char *value; /* space separated list, most preferred first */
 } IntlPrefData;
 
-extern const char *const likely_subtags_tab[]; /* "key\000value" entries, sorted */
+extern const char *const intl_script_codes[]; /* ISO 15924 script codes */
+extern const int intl_script_codes_count;
+extern const char *const intl_region_codes[]; /* region subtags */
+extern const int intl_region_codes_count;
+extern const char likely_subtags_tab[]; /* "key\000language\000SR" entries, sorted */
 extern const int likely_subtags_count;
 extern const IntlPrefData cal_pref_tab[];
 extern const int cal_pref_count;
