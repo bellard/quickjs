@@ -2230,31 +2230,29 @@ int ti_resolve_date_from_fields(JSContext *ctx, TIPreparedFields *fields, int ov
 
     *year = (int)fields->year;
 
-    if (fields->calendar != CAL_ISO8601) {
-        if (has_era || has_eraYear) {
+    if (fields->calendar != CAL_ISO8601 && (has_era || has_eraYear)) {
+        if (!ti_calendar_requires_era(fields->calendar)) {
+            if (!has_year) {
+                JS_ThrowTypeError(ctx, "era and eraYear cannot replace year for calendar not using eras");
+                return -1;
+            }
+            /* year is present: ignore era/eraYear */
+        } else {
+            int cal_year_from_era;
             if (!has_era || !has_eraYear) {
                 JS_ThrowTypeError(ctx, "era and eraYear must both be present");
                 return -1;
             }
-            if (!ti_calendar_requires_era(fields->calendar)) {
-                if (!has_year) {
-                    JS_ThrowTypeError(ctx, "era and eraYear cannot replace year for calendar not using eras");
-                    return -1;
-                }
-                /* year is present: ignore era/eraYear */
-            } else {
-                int cal_year_from_era;
-                if (ti_calendar_era_to_calendar_year(fields->calendar, fields->era, (int)fields->era_year, &cal_year_from_era) < 0) {
-                    JS_ThrowRangeError(ctx, "invalid era");
-                    return -1;
-                }
-                if (has_year && *year != cal_year_from_era) {
-                    JS_ThrowRangeError(ctx, "year and era/eraYear must agree");
-                    return -1;
-                }
-                *year = cal_year_from_era;
-                has_year = 1;
+            if (ti_calendar_era_to_calendar_year(fields->calendar, fields->era, (int)fields->era_year, &cal_year_from_era) < 0) {
+                JS_ThrowRangeError(ctx, "invalid era");
+                return -1;
             }
+            if (has_year && *year != cal_year_from_era) {
+                JS_ThrowRangeError(ctx, "year and era/eraYear must agree");
+                return -1;
+            }
+            *year = cal_year_from_era;
+            has_year = 1;
         }
     }
 
