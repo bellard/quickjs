@@ -3,7 +3,6 @@
  */
 
 #include <string.h>
-#include <math.h>
 
 #include "../quickjs.h"
 #include "../cutils.h"
@@ -317,86 +316,175 @@ static JSValue js_pluralrules_constructor(JSContext *ctx,
     return JS_EXCEPTION;
 }
 
-static int is_power_of_10(double n)
+/* The plural rules are evaluated on the mathematical value itself
+   (value = digits x 10^exponent). */
+
+/* Return -1 if the value is zero, else floor(log10(abs(value))) */
+static int intl_mv_abs_order(const IntlMV *mv)
 {
-    if (n <= 0 || floor(n) != n)
-        return 0;
-    while (n > 1) {
-        if (fmod(n, 10.0) != 0)
-            return 0;
-        n /= 10.0;
+    if (mv->digits[0] == '0')
+        return -1;
+    return mv->exponent + mv->num_digits - 1;
+}
+
+/* Return k >= 0 such that abs(value) is 10^k, or -1 if there is none */
+static int intl_mv_abs_pow10(const IntlMV *mv)
+{
+    int i, k;
+
+    if (mv->digits[0] != '1')
+        return -1;
+    for (i = 1; i < mv->num_digits; i++) {
+        if (mv->digits[i] != '0')
+            return -1;
     }
-    return n == 1.0;
+    k = mv->exponent + mv->num_digits - 1;
+    return (k >= 0) ? k : -1;
+}
+
+/* Return the digit at 10^p in the integer part of abs(value) */
+static int intl_mv_int_digit(const IntlMV *mv, int p)
+{
+    int i = mv->num_digits - 1 + mv->exponent - p;
+
+    if (i < 0 || i >= mv->num_digits)
+        return 0;
+    return mv->digits[i] - '0';
+}
+
+/* Round the value as specified by the digit options (see
+   FormatNumericToString). */
+static int js_pluralrules_round_mv(JSContext *ctx, JSPluralRulesData *s, IntlMV *mv)
+{
+    int minSD, maxSD;
+
+    if (s->roundingPriority == PR_ROUNDINGPRIORITY_AUTO) {
+        if (s->hasSignificantDigits)
+            return intl_mv_round_significant(ctx, mv, s->maximumSignificantDigits,
+                                             s->minimumSignificantDigits,
+                                             s->roundingMode);
+        return intl_mv_round_fraction(ctx, mv, s->maximumFractionDigits,
+                                      s->minimumFractionDigits,
+                                      s->roundingIncrement, s->roundingMode);
+    }
+
+    /* morePrecision or lessPrecision: round to significant digits and to
+       fraction digits and keep the most/least precise result */
+    minSD = s->hasSignificantDigits ? s->minimumSignificantDigits : 1;
+    maxSD = s->hasSignificantDigits ? s->maximumSignificantDigits : 21;
+    {
+        IntlMV mv2 = {0};
+        BOOL fixed_is_more_precise, use_fixed;
+
+        mv2.kind = mv->kind;
+        mv2.sign = mv->sign;
+        mv2.digits = js_strdup(ctx, mv->digits);
+        if (!mv2.digits)
+            return -1;
+        mv2.num_digits = mv->num_digits;
+        mv2.exponent = mv->exponent;
+
+        if (intl_mv_round_significant(ctx, mv, maxSD, minSD, s->roundingMode) ||
+            intl_mv_round_fraction(ctx, &mv2, s->maximumFractionDigits,
+                                   s->minimumFractionDigits,
+                                   s->roundingIncrement, s->roundingMode)) {
+            intl_mv_free(ctx, &mv2);
+            return -1;
+        }
+
+        /* the rounding magnitude is exponent + num_digits - maxSD for
+           significant digits and -maximumFractionDigits for fraction
+           digits */
+        fixed_is_more_precise =
+            (-s->maximumFractionDigits < mv->exponent + mv->num_digits - maxSD);
+        use_fixed = (s->roundingPriority == PR_ROUNDINGPRIORITY_MOREPRECISION) ?
+            fixed_is_more_precise : !fixed_is_more_precise;
+        if (use_fixed) {
+            intl_mv_free(ctx, mv);
+            *mv = mv2;
+        } else {
+            intl_mv_free(ctx, &mv2);
+        }
+    }
+    return 0;
 }
 
 static JSValue js_pluralrules_select(JSContext *ctx, JSValueConst this_val,
                                       int argc, JSValueConst *argv)
 {
     JSPluralRulesData *s = JS_GetOpaque2(ctx, this_val, js_pluralrules_class_id);
-    double n, abs_n;
-    int ret;
+    IntlMV mv = {0};
+    int category, ord;
+
     if (!s)
         return JS_EXCEPTION;
     if (JS_IsUndefined(argv[0]))
         return JS_ThrowTypeError(ctx, "select requires a value");
-    ret = JS_ToFloat64(ctx, &n, argv[0]);
-    if (ret < 0)
+    if (intl_mv_init_from_value(ctx, argv[0], &mv))
         return JS_EXCEPTION;
-    if (isnan(n) || isinf(n))
+    if (mv.kind != INTL_MV_NORMAL) {
+        /* not-a-number and infinity resolve to "other" */
+        intl_mv_free(ctx, &mv);
         return JS_NewString(ctx, "other");
+    }
+    if (js_pluralrules_round_mv(ctx, s, &mv)) {
+        intl_mv_free(ctx, &mv);
+        return JS_EXCEPTION;
+    }
 
-    abs_n = fabs(n);
-
+    ord = intl_mv_abs_order(&mv);
     if (!strcmp(s->locale, "ko") || !strcmp(s->locale, "ja") ||
         strstart(s->locale, "zh", NULL)) {
-        return JS_NewString(ctx, plural_category_names[PLURAL_OTHER]);
-    }
-
-    if (strstart(s->locale, "fr", NULL)) {
-        if (abs_n < 2.0)
-            return JS_NewString(ctx, plural_category_names[PLURAL_ONE]);
-        if (s->notation == PR_NOTATION_COMPACT && abs_n >= 1000000.0)
-            return JS_NewString(ctx, plural_category_names[PLURAL_MANY]);
-        if (is_power_of_10(abs_n))
-            return JS_NewString(ctx, plural_category_names[PLURAL_MANY]);
-        return JS_NewString(ctx, plural_category_names[PLURAL_OTHER]);
-    }
-
-    if (strstart(s->locale, "ru", NULL)) {
-        int iv = (int)abs_n;
-        int mod10 = iv % 10;
-        int mod100 = iv % 100;
+        category = PLURAL_OTHER;
+    } else if (strstart(s->locale, "fr", NULL)) {
+        if (ord < 0 || (ord == 0 && mv.digits[0] == '1'))
+            category = PLURAL_ONE;
+        else if (s->notation == PR_NOTATION_COMPACT && ord >= 6)
+            category = PLURAL_MANY;
+        else if (intl_mv_abs_pow10(&mv) >= 0)
+            category = PLURAL_MANY;
+        else
+            category = PLURAL_OTHER;
+    } else if (strstart(s->locale, "ru", NULL)) {
+        int mod10 = intl_mv_int_digit(&mv, 0);
+        int mod100 = 10 * intl_mv_int_digit(&mv, 1) + mod10;
         if (mod10 == 1 && mod100 != 11)
-            return JS_NewString(ctx, plural_category_names[PLURAL_ONE]);
-        if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20))
-            return JS_NewString(ctx, plural_category_names[PLURAL_FEW]);
-        return JS_NewString(ctx, plural_category_names[PLURAL_MANY]);
+            category = PLURAL_ONE;
+        else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20))
+            category = PLURAL_FEW;
+        else
+            category = PLURAL_MANY;
+    } else {
+        /* Default English-like rule */
+        category = (intl_mv_abs_pow10(&mv) == 0) ? PLURAL_ONE : PLURAL_OTHER;
     }
-
-    /* Default English-like rule */
-    if (abs_n == 1.0)
-        return JS_NewString(ctx, plural_category_names[PLURAL_ONE]);
-    return JS_NewString(ctx, plural_category_names[PLURAL_OTHER]);
+    intl_mv_free(ctx, &mv);
+    return JS_NewString(ctx, plural_category_names[category]);
 }
 
 static JSValue js_pluralrules_selectRange(JSContext *ctx, JSValueConst this_val,
                                            int argc, JSValueConst *argv)
 {
     JSPluralRulesData *s = JS_GetOpaque2(ctx, this_val, js_pluralrules_class_id);
-    double start, end;
-    int ret;
+    IntlMV mv1 = {0}, mv2 = {0};
+
     if (!s)
         return JS_EXCEPTION;
     if (JS_IsUndefined(argv[0]) || JS_IsUndefined(argv[1]))
         return JS_ThrowTypeError(ctx, "selectRange requires two arguments");
-    ret = JS_ToFloat64(ctx, &start, argv[0]);
-    if (ret < 0)
+    if (intl_mv_init_from_value(ctx, argv[0], &mv1))
         return JS_EXCEPTION;
-    ret = JS_ToFloat64(ctx, &end, argv[1]);
-    if (ret < 0)
+    if (intl_mv_init_from_value(ctx, argv[1], &mv2)) {
+        intl_mv_free(ctx, &mv1);
         return JS_EXCEPTION;
-    if (isnan(start) || isnan(end))
+    }
+    if (mv1.kind == INTL_MV_NAN || mv2.kind == INTL_MV_NAN) {
+        intl_mv_free(ctx, &mv1);
+        intl_mv_free(ctx, &mv2);
         return JS_ThrowRangeError(ctx, "selectRange argument is NaN");
+    }
+    intl_mv_free(ctx, &mv1);
+    intl_mv_free(ctx, &mv2);
     return JS_NewString(ctx, "other");
 }
 

@@ -25,6 +25,35 @@ JSValue js_intl_bigint_toLocaleString(JSContext *ctx, JSValueConst this_val,
                                        int argc, JSValueConst *argv);
 int js_add_numberformat(JSContext *ctx, JSValue intl_obj);
 
+/* International mathematical value used by NumberFormat and
+   PluralRules (see numberformat.c). The represented value is
+   (-1)^sign * <digits as an integer> * 10^exponent. */
+typedef enum {
+    INTL_MV_NORMAL = 0,
+    INTL_MV_INFINITY,
+    INTL_MV_NAN,
+} IntlMVKind;
+
+typedef struct {
+    IntlMVKind kind;
+    int sign;        /* 1 = negative, 0 = positive (applies to normal and infinity) */
+    char *digits;    /* normalized digits: no leading zeros, no trailing zeros,
+                        "0" for zero values */
+    int num_digits;
+    int exponent;    /* decimal exponent: value = digits_as_int * 10^exponent */
+} IntlMV;
+
+/* ToIntlMathematicalValue: initialize mv from val. Returns 0 on
+   success, -1 if an exception was raised. */
+int intl_mv_init_from_value(JSContext *ctx, JSValueConst val, IntlMV *mv);
+void intl_mv_free(JSContext *ctx, IntlMV *mv);
+/* The roundingMode parameter is the index in the "roundingMode" option
+   values: 0 = "ceil" ... 8 = "halfEven" (same order for NumberFormat
+   and PluralRules). */
+int intl_mv_round_fraction(JSContext *ctx, IntlMV *mv, int maxFD, int minFD,
+                           int roundingIncrement, int roundingMode);
+int intl_mv_round_significant(JSContext *ctx, IntlMV *mv, int maxSD, int minSD,
+                              int roundingMode);
 
 int js_add_collator(JSContext *ctx, JSValue intl_obj);
 int js_add_datetimeformat(JSContext *ctx, JSValue intl_obj);

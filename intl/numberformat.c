@@ -8,28 +8,14 @@
 
 #include "../quickjs.h"
 #include "../cutils.h"
+#include "../libunicode.h"
 #include "intl_private.h"
 
 JSClassID js_numberformat_class_id;
 /* ---- Forward declarations ---- */
 typedef struct JSNumberFormatData JSNumberFormatData;
 
-/* ---- Normalized Intl Mathematical Value ---- */
-
-typedef enum {
-    INTL_MV_NORMAL = 0,
-    INTL_MV_INFINITY,
-    INTL_MV_NAN,
-} IntlMVKind;
-
-typedef struct {
-    IntlMVKind kind;
-    int sign;        /* 1 = negative, 0 = positive (applies to normal and infinity) */
-    char *digits;    /* normalized digits: no leading zeros, no trailing zeros,
-                        "0" for zero values */
-    int num_digits;
-    int exponent;    /* decimal exponent: value = digits_as_int * 10^exponent */
-} IntlMV;
+/* ---- Normalized Intl Mathematical Value (see IntlMV in intl_private.h) ---- */
 
 /* Sanctioned simple unit identifiers per ECMA-402 Table 2 */
 const char *sanctioned_simple_units[] = {
@@ -80,15 +66,94 @@ static int is_well_formed_unit_identifier(const char *str)
     return is_sanctioned_simple_unit(str);
 }
 
-static void intl_mv_free(JSContext *ctx, IntlMV *mv)
+void intl_mv_free(JSContext *ctx, IntlMV *mv)
 {
     js_free(ctx, mv->digits);
     mv->digits = NULL;
 }
 
-/* Parse a decimal string (as returned by Number::toString or BigInt::toString)
-   into normalized IntlMV form.  Handles forms like:
-     "0", "123", "1.23", "1.23e+10", "1.23e-10", "-1.5e+3"
+/* skip StringNumericLiteral whitespace (WhiteSpace and LineTerminator) */
+static const char *skip_str_white_space(const char *p)
+{
+    for (;;) {
+        const uint8_t *p1 = (const uint8_t *)p;
+        int c = unicode_from_utf8(p1, 4, &p1);
+        if (c < 0 || !lre_is_space(c))
+            return p;
+        p = (const char *)p1;
+    }
+}
+
+/* value of a digit character in the given radix, -1 if not a digit */
+static int radix_digit_val(int c)
+{
+    if (c >= '0' && c <= '9')
+        return c - '0';
+    else if (c >= 'a' && c <= 'z')
+        return c - 'a' + 10;
+    else if (c >= 'A' && c <= 'Z')
+        return c - 'A' + 10;
+    else
+        return -1;
+}
+
+static int intl_mv_parse(JSContext *ctx, IntlMV *mv, const char *str);
+
+/* Parse a NonDecimalIntegerLiteral, that is "0x", "0b" or "0o" followed
+   by digits in this radix. Return 1 if p starts with such a literal (mv
+   is set, with kind INTL_MV_NAN if the literal is not well formed), 0
+   if a decimal parse is required, -1 on error. */
+static int intl_mv_parse_radix(JSContext *ctx, IntlMV *mv, const char *p)
+{
+    const char *ds, *de, *dec_str;
+    JSValue val, bigint;
+    int radix, v, ret;
+
+    if (p[0] != '0')
+        return 0;
+    if (p[1] == 'x' || p[1] == 'X')
+        radix = 16;
+    else if (p[1] == 'b' || p[1] == 'B')
+        radix = 2;
+    else if (p[1] == 'o' || p[1] == 'O')
+        radix = 8;
+    else
+        return 0;
+
+    /* there must be at least one digit and only whitespace after it */
+    ds = p + 2;
+    for (de = ds; (v = radix_digit_val((unsigned char)*de)) >= 0 && v < radix; de++)
+        continue;
+    if (de == ds || *skip_str_white_space(de) != '\0') {
+        mv->kind = INTL_MV_NAN;
+        return 1;
+    }
+
+    /* convert the literal to a BigInt and then to a decimal string */
+    val = JS_NewStringLen(ctx, p, (size_t)(de - p));
+    if (JS_IsException(val))
+        return -1;
+    bigint = JS_StringToBigIntFree(ctx, val);
+    if (JS_IsException(bigint))
+        return -1;
+    if (JS_VALUE_IS_NAN(bigint)) {
+        mv->kind = INTL_MV_NAN;
+        return 1;
+    }
+    dec_str = JS_ToCString(ctx, bigint);
+    JS_FreeValue(ctx, bigint);
+    if (!dec_str)
+        return -1;
+    ret = intl_mv_parse(ctx, mv, dec_str);
+    JS_FreeCString(ctx, dec_str);
+    return (ret < 0) ? -1 : 1;
+}
+
+/* Parse a StringNumericLiteral or a decimal string (as returned by
+   Number::toString or BigInt::toString) into normalized IntlMV form.
+   Handles forms like:
+     "0", "123", "1.23", "1.23e+10", "1.23e-10", "-1.5e+3",
+     "Infinity", "-Infinity", "0x10", "0b101", "0o17"
    Returns 0 on success, -1 on parse error. */
 static int intl_mv_parse(JSContext *ctx, IntlMV *mv, const char *str)
 {
@@ -99,8 +164,8 @@ static int intl_mv_parse(JSContext *ctx, IntlMV *mv, const char *str)
     int exp = 0;
 
     /* Skip leading whitespace */
-    while (isspace((unsigned char)*p)) p++;
-    /* Skip trailing whitespace will be handled by the final *p != '\0' check */
+    p = skip_str_white_space(p);
+    /* The trailing whitespace is handled by the final *p != '\0' check */
 
     mv->kind = INTL_MV_NORMAL;
     mv->sign = 0;
@@ -108,11 +173,28 @@ static int intl_mv_parse(JSContext *ctx, IntlMV *mv, const char *str)
     mv->num_digits = 0;
     mv->exponent = 0;
 
+    /* NonDecimalIntegerLiteral ("0x", "0b" or "0o" prefix)? */
+    {
+        int ret = intl_mv_parse_radix(ctx, mv, p);
+        if (ret != 0)
+            return (ret > 0) ? 0 : -1;
+    }
+
     if (*p == '-') {
         neg = 1;
         p++;
     } else if (*p == '+') {
         p++;
+    }
+
+    /* SignedInfinity */
+    {
+        const char *p1;
+        if (strstart(p, "Infinity", &p1) && *skip_str_white_space(p1) == '\0') {
+            mv->kind = INTL_MV_INFINITY;
+            mv->sign = neg;
+            return 0;
+        }
     }
 
     /* Read integer part (including leading zeros) */
@@ -151,7 +233,7 @@ static int intl_mv_parse(JSContext *ctx, IntlMV *mv, const char *str)
     }
 
     /* Skip trailing whitespace */
-    while (isspace((unsigned char)*p)) p++;
+    p = skip_str_white_space(p);
 
     if (*p != '\0') {
         mv->kind = INTL_MV_NAN;
@@ -218,7 +300,7 @@ static int intl_mv_parse(JSContext *ctx, IntlMV *mv, const char *str)
 
 /* Initialize IntlMV from a JSValue following ToIntlMathematicalValue.
    Returns 0 on success, -1 on error (exception set in ctx). */
-static int intl_mv_init_from_value(JSContext *ctx, JSValueConst val, IntlMV *mv)
+int intl_mv_init_from_value(JSContext *ctx, JSValueConst val, IntlMV *mv)
 {
     JSValue prim;
     const char *str;
@@ -236,37 +318,11 @@ static int intl_mv_init_from_value(JSContext *ctx, JSValueConst val, IntlMV *mv)
     if (JS_IsException(prim))
         return -1;
 
-    if (JS_IsBigInt(ctx, prim)) {
-        /* Step 2: BigInt path */
+    if (JS_IsBigInt(ctx, prim) || JS_IsString(prim)) {
+        /* Step 2 and 3: BigInt and String paths */
         str = JS_ToCString(ctx, prim);
         JS_FreeValue(ctx, prim);
         if (!str) return -1;
-        ret = intl_mv_parse(ctx, mv, str);
-        JS_FreeCString(ctx, str);
-        return ret;
-    }
-
-    if (JS_IsString(prim)) {
-        /* Step 3: String path */
-        str = JS_ToCString(ctx, prim);
-        JS_FreeValue(ctx, prim);
-        if (!str) return -1;
-        if (strcmp(str, "NaN") == 0) {
-            mv->kind = INTL_MV_NAN;
-            JS_FreeCString(ctx, str);
-            return 0;
-        }
-        if (strcmp(str, "Infinity") == 0) {
-            mv->kind = INTL_MV_INFINITY;
-            JS_FreeCString(ctx, str);
-            return 0;
-        }
-        if (strcmp(str, "-Infinity") == 0) {
-            mv->kind = INTL_MV_INFINITY;
-            mv->sign = 1;
-            JS_FreeCString(ctx, str);
-            return 0;
-        }
         ret = intl_mv_parse(ctx, mv, str);
         JS_FreeCString(ctx, str);
         return ret;
@@ -491,7 +547,7 @@ static int string_quotient_parity(const char *str, int len, int64_t divisor)
 /* Round IntlMV to fraction-digit constraints.
    Handles maxFD/minFD, roundingIncrement, and all rounding modes.
    Returns 0 on success, -1 on error. */
-static int intl_mv_round_fraction(JSContext *ctx, IntlMV *mv, int maxFD, int minFD,
+int intl_mv_round_fraction(JSContext *ctx, IntlMV *mv, int maxFD, int minFD,
                                    int roundingIncrement, int roundingMode)
 {
     int64_t M, rem, add_val;
@@ -825,7 +881,7 @@ static int intl_mv_round_fraction(JSContext *ctx, IntlMV *mv, int maxFD, int min
 /* Round IntlMV to significant-digit constraints.
    Handles maxSD/minSD and all rounding modes.
    Returns 0 on success, -1 on error. */
-static int intl_mv_round_significant(JSContext *ctx, IntlMV *mv, int maxSD, int minSD,
+int intl_mv_round_significant(JSContext *ctx, IntlMV *mv, int maxSD, int minSD,
                                       int roundingMode)
 {
     int64_t M, rem, add_val;
