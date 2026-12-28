@@ -272,10 +272,10 @@ following:
 
 @itemize
 
-@item Module names with a leading @code{.} or @code{..} are relative
+@item Module names with a leading @code{./} or @code{../} are relative
 to the current module path.
 
-@item Module names without a leading @code{.} or @code{..} are system
+@item Module names without a leading @code{./} or @code{../} are system
 modules, such as @code{std} or @code{os}.
 
 @item Module names ending with @code{.so} are native modules using the
