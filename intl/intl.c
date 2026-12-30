@@ -1284,9 +1284,14 @@ char *canonicalize_locale(JSContext *ctx, const char *locale)
     return result;
 }
 
+static void *js_intl_dbuf_realloc(void *opaque, void *ptr, size_t size)
+{
+    return js_realloc(opaque, ptr, size);
+}
+
 void js_intl_dbuf_init(JSContext *ctx, DynBuf *s)
 {
-    dbuf_init2(s, ctx, (DynBufReallocFunc *)js_realloc);
+    dbuf_init2(s, ctx, js_intl_dbuf_realloc);
 }
 
 /* Helper to create an Intl constructor and register it on the Intl object */
