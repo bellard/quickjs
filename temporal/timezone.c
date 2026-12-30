@@ -10,6 +10,7 @@ static const char * const tz_aliases[][2] = {
     {"Asia/Calcutta", "Asia/Kolkata"},
     {"Asia/Dacca", "Asia/Dhaka"},
     {"Asia/Istanbul", "Europe/Istanbul"},
+    {"Asia/Katmandu", "Asia/Kathmandu"},
     {"Asia/Macao", "Asia/Macau"},
     {"Asia/Saigon", "Asia/Ho_Chi_Minh"},
     {"Asia/Tel_Aviv", "Asia/Jerusalem"},
