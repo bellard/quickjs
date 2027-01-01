@@ -560,27 +560,40 @@ static int output_executable(const char *out_filename, const char *cfilename,
 static size_t get_suffixed_size(const char *str)
 {
     char *p;
-    size_t v;
-    v = (size_t)strtod(str, &p);
+    double v;
+    int shift = 0;
+    errno = 0;
+    v = strtod(str, &p);
+    if (p == str || !(v >= 0) || errno == ERANGE) {
+        fprintf(stderr, "qjs: invalid size: %s\n", str);
+        exit(1);
+    }
     switch(*p) {
     case 'G':
-        v <<= 30;
+        shift = 30;
         break;
     case 'M':
-        v <<= 20;
+        shift = 20;
         break;
     case 'k':
     case 'K':
-        v <<= 10;
+        shift = 10;
+        break;
+    case '\0':
         break;
     default:
-        if (*p != '\0') {
-            fprintf(stderr, "qjs: invalid suffix: %s\n", p);
-            exit(1);
-        }
-        break;
+        fprintf(stderr, "qjs: invalid suffix: %s\n", p);
+        exit(1);
     }
-    return v;
+    if (p[0] != '\0' && p[1] != '\0') {
+        fprintf(stderr, "qjs: invalid suffix: %s\n", p);
+        exit(1);
+    }
+    if (v > (double)(SIZE_MAX >> shift)) {
+        fprintf(stderr, "qjs: invalid size: %s\n", str);
+        exit(1);
+    }
+    return (size_t)v << shift;
 }
 
 typedef enum {
