@@ -382,16 +382,28 @@ int main(int argc, char **argv)
                 fprintf(stderr, "qjs: missing expression for -e\n");
                 exit(2);
             }
-            if (opt == 'I' || !strcmp(longopt, "include")) {
-                if (optind >= argc) {
-                    fprintf(stderr, "expecting filename");
-                    exit(1);
+            if (opt == 'I' || !strcmp(longopt, "include")
+                || !strncmp(longopt, "include=", 8))
+            {
+                char *filename;
+                if (opt == 'I' && *arg) {
+                    /* attached form: -Ifile */
+                    filename = arg;
+                    arg += strlen(arg);
+                } else if (!strncmp(longopt, "include=", 8)) {
+                    filename = (char *)(longopt + 8);
+                } else {
+                    if (optind >= argc) {
+                        fprintf(stderr, "expecting filename");
+                        exit(1);
+                    }
+                    filename = argv[optind++];
                 }
                 if (include_count >= countof(include_list)) {
                     fprintf(stderr, "too many included files");
                     exit(1);
                 }
-                include_list[include_count++] = argv[optind++];
+                include_list[include_count++] = filename;
                 continue;
             }
             if (opt == 'i' || !strcmp(longopt, "interactive")) {
