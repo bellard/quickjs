@@ -29,6 +29,8 @@
 #include <assert.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <time.h>
 #if !defined(_WIN32)
 #include <sys/wait.h>
 #endif
@@ -775,20 +777,37 @@ int main(int argc, char **argv)
     }
 
     if (output_type == OUTPUT_EXECUTABLE) {
+        /* Create the intermediate C file exclusively: a predictable name
+           opened with fopen("w") would follow a pre-planted symlink. */
+        int fd = -1, attempt;
+        srand((unsigned int)(getpid() ^ (int)time(NULL)));
+        for (attempt = 0; attempt < 100 && fd < 0; attempt++) {
 #if defined(_WIN32) || defined(__ANDROID__)
-        /* XXX: find a /tmp directory ? */
-        snprintf(cfilename, sizeof(cfilename), "out%d.c", getpid());
+            /* XXX: find a /tmp directory ? */
+            snprintf(cfilename, sizeof(cfilename), "out%d-%d.c",
+                     getpid(), rand());
 #else
-        snprintf(cfilename, sizeof(cfilename), "/tmp/out%d.c", getpid());
+            snprintf(cfilename, sizeof(cfilename), "/tmp/out%d-%d.c",
+                     getpid(), rand());
 #endif
+            fd = open(cfilename, O_WRONLY | O_CREAT | O_EXCL, 0600);
+        }
+        if (fd < 0) {
+            perror(cfilename);
+            exit(1);
+        }
+        fo = fdopen(fd, "w");
+        if (!fo) {
+            perror(cfilename);
+            exit(1);
+        }
     } else {
         pstrcpy(cfilename, sizeof(cfilename), out_filename);
-    }
-
-    fo = fopen(cfilename, "w");
-    if (!fo) {
-        perror(cfilename);
-        exit(1);
+        fo = fopen(cfilename, "w");
+        if (!fo) {
+            perror(cfilename);
+            exit(1);
+        }
     }
     outfile = fo;
 
